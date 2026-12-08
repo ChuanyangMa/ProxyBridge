@@ -4,7 +4,7 @@ ProxyBridge 通过 SSH 反向端口转发，让远端 Linux 程序使用开发�
 
 <img src="docs/preview.png" alt="macOS 上的 ProxyBridge 主窗口，显示 SSH 主机、本机代理、服务器转发端口和流量" width="523">
 
-## 📦 下载
+## 📦&ensp;下载
 
 从 [Releases](https://github.com/ChuanyangMa/ProxyBridge/releases/latest) 下载对应版本。两个平台的发行包均自带 .NET 运行时，本机需安装 OpenSSH 客户端。
 
@@ -15,7 +15,7 @@ ProxyBridge 通过 SSH 反向端口转发，让远端 Linux 程序使用开发�
 
 Mac 版需要 macOS 14 或更高版本。打开 DMG，将左侧的 ProxyBridge 拖入右侧的「应用程序」。当前版本采用 ad hoc 签名，尚未经 Apple 公证。Intel Mac 可[从源码构建](#build)。
 
-## 🔌 建立连接
+## 🔌&ensp;建立连接
 
 远端需要 Linux、Bash 4.2+、Python 3.8+、`curl` 和 `awk`。SSH 服务须允许在回环地址（`127.0.0.1`）上建立远程端口转发。普通用户权限即可运行。
 
@@ -31,7 +31,7 @@ test -n "$https_proxy" && curl --noproxy '' -I https://example.com/
 
 <a name="build"></a>
 
-## 🛠️ 构建与测试
+## 🛠️&ensp;构建与测试
 
 构建需要 .NET 10 SDK 和 Python 3。在 macOS 上制作 DMG 时，还需在用于构建的 Python 环境中安装 `dmgbuild`。在仓库根目录运行以下命令可生成 Apple Silicon 发行包，输出位于 `dist/`。
 
@@ -49,6 +49,6 @@ dotnet run --project checks/engine
 python3 -B -m unittest discover -s checks/remote -v
 ```
 
-## 📄 许可证
+## 📄&ensp;许可证
 
 ProxyBridge 使用 [MIT 许可证](LICENSE)。依赖组件的许可与版权声明见 [ThirdPartyNotices.txt](Assets/ThirdPartyNotices.txt)。
