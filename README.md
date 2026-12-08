@@ -1,6 +1,6 @@
 # ProxyBridge
 
-ProxyBridge 通过 SSH 反向端口转发，让远端 Linux 程序使用本机上的 HTTP 代理。远端 Bash 会自动加载当前会话的代理配置。对于已运行的 Codex 和 Antigravity 服务，ProxyBridge 会在连接或重连后检查代理，并按需重启服务。
+ProxyBridge 通过 SSH 反向端口转发，让 Linux 服务器上的程序使用客户端电脑上的 HTTP 代理。远端 Bash 会自动加载当前会话的代理配置。对于已运行的 Codex 和 Antigravity 服务，ProxyBridge 会在连接或重连后检查代理，并按需重启服务。
 
 <img src="docs/preview.png" alt="macOS 上的 ProxyBridge 主窗口，显示 SSH 主机、本机代理、服务器转发端口和流量" width="523">
 
