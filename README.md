@@ -11,9 +11,9 @@ ProxyBridge 通过 SSH 反向端口转发，让远端 Linux 程序使用开发�
 | 平台 | 下载 |
 | --- | --- |
 | Windows x64 | [下载 EXE](https://github.com/ChuanyangMa/ProxyBridge/releases/latest/download/ProxyBridge.exe) |
-| Mac（Apple 芯片） | [下载 DMG](https://github.com/ChuanyangMa/ProxyBridge/releases/latest/download/ProxyBridge.macOS-arm64.dmg) |
+| Mac（Apple 芯片） | [下载 ZIP](https://github.com/ChuanyangMa/ProxyBridge/releases/latest/download/ProxyBridge.macOS-arm64.zip) |
 
-Mac 版需要 macOS 14 或更高版本，采用 ad hoc 签名。Intel Mac 可[从源码构建](#build)。
+Mac 版需要 macOS 14 或更高版本。解压 ZIP 后，将 `ProxyBridge.app` 拖入「应用程序」。当前版本采用 ad hoc 签名，尚未经 Apple 公证。Intel Mac 可[从源码构建](#build)。
 
 ## 🔌 建立连接
 
@@ -33,14 +33,13 @@ test -n "$https_proxy" && curl --noproxy '' -I https://example.com/
 
 ## 🛠️ 构建与测试
 
-构建需要 .NET 10 SDK 和 Python 3。在 macOS 上制作 DMG 时，还需在用于构建的 Python 环境中安装 `dmgbuild`。在仓库根目录运行以下命令可生成 Apple Silicon 发行包，输出位于 `dist/`。
+构建需要 .NET 10 SDK 和 Python 3。在仓库根目录运行以下命令可生成 Apple Silicon 发行包，输出位于 `dist/ProxyBridge.macOS-arm64.zip`。
 
 ```sh
-python3 -m pip install dmgbuild
 python3 packaging/publish.py --target osx-arm64 --output dist
 ```
 
-Intel Mac 使用 `--target osx-x64`，Windows x64 使用 `--target win-x64`。可在 macOS 上构建这三个目标。构建 macOS 版本时，脚本在 Mac 上使用 `codesign` 签名并生成 DMG，在其他系统上使用 `rcodesign` 签名并生成 ZIP。
+Intel Mac 使用 `--target osx-x64`，Windows x64 使用 `--target win-x64`。可在 macOS 上构建这三个目标。构建 Mac 版时，脚本在 macOS 上使用 `codesign` 签名，在其他系统上使用 `rcodesign`。
 
 桌面端测试覆盖代理检测、HTTP 转发和 SSH 认证。远端测试覆盖 Bash 配置、会话清理和服务切换，全部远端用例需在 Linux 上运行。
 

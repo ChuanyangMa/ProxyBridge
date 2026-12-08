@@ -32,21 +32,6 @@ def zip_bundle(app, archive):
                 shutil.copyfileobj(src, dst)
 
 
-def create_dmg(app, image):
-    from dmgbuild import build_dmg
-
-    build_dmg(str(image), "ProxyBridge", settings={
-        "format": "UDZO",
-        "files": [str(app)],
-        "symlinks": {"Applications": "/Applications"},
-        "background": str(Path(__file__).with_name("installer-background.tiff")),
-        "window_rect": ((160, 160), (500, 212)),
-        "icon_size": 80,
-        "text_size": 13,
-        "icon_locations": {app.name: (123, 91), "Applications": (377, 91)},
-    })
-
-
 def sign_bundle(app, signer):
     executable_dir = app / "Contents/MacOS"
     before = managed_payload(executable_dir / "ProxyBridge")
@@ -95,14 +80,9 @@ def publish(options, target, stage):
                                CFBundleVersion="1", LSMinimumSystemVersion="14.0",
                                NSHighResolutionCapable=True, NSPrincipalClass="NSApplication"), f)
         sign_bundle(app, options.signer)
-        if sys.platform == "darwin":
-            architecture = target.split("-", 1)[1]
-            result = stage / f"ProxyBridge.macOS-{architecture}.dmg"
-            create_dmg(app, result)
-        else:
-            label = "AppleSilicon" if target == "osx-arm64" else "Intel"
-            result = stage / f"ProxyBridge-macOS-{label}.zip"
-            zip_bundle(app, result)
+        architecture = target.split("-", 1)[1]
+        result = stage / f"ProxyBridge.macOS-{architecture}.zip"
+        zip_bundle(app, result)
     os.replace(result, options.output / result.name)
 
 
