@@ -13,7 +13,7 @@ ProxyBridge 通过 SSH 反向端口转发，让远端 Linux 程序使用开发�
 | Windows x64 | [下载 EXE](https://github.com/ChuanyangMa/ProxyBridge/releases/latest/download/ProxyBridge.exe) |
 | Mac（Apple 芯片） | [下载 DMG](https://github.com/ChuanyangMa/ProxyBridge/releases/latest/download/ProxyBridge.macOS-arm64.dmg) |
 
-Mac 版需要 macOS 14 或更高版本。打开 DMG，将左侧的 ProxyBridge 拖入右侧的「应用程序」。Intel Mac 可[从源码构建](#build)。ProxyBridge 是个人开发的小工具。给 Mac 版做 Apple 公证需要按年支付开发者会员费，所以目前先采用 ad hoc 签名，暂时还没做公证。如果是从本项目的 GitHub 发布页下载的，第一次打开时可能会看到「Apple 无法验证」的提示。先点「完成」，再到「系统设置 → 隐私与安全性」里找到 ProxyBridge，点「仍要打开」。
+Mac 版需要 macOS 14 或更高版本。打开 DMG，将左侧的 ProxyBridge 拖入右侧的「应用程序」。Intel Mac 可[从&#8288;源&#8288;码&#8288;构&#8288;建](#build)。ProxyBridge 是个人开发的小工具。给 Mac 版做 Apple 公证需要按年支付开发者会员费，所以目前先采用 ad hoc 签名，暂时还没做公证。如果是从本项目的 GitHub 发布页下载的，第一次打开时可能会看到「Apple 无法验证」的提示。先点「完成」，再到「系统设置 → 隐私与安全性」里找到 ProxyBridge，点「仍要打开」。
 
 ## 🔌&ensp;建立连接
 
