@@ -2,7 +2,7 @@
 
 ProxyBridge 通过 SSH 反向端口转发，让远端 Linux 程序使用开发机上的 HTTP 代理。远端 Bash 会自动加载当前会话的代理配置。对于已运行的 Codex 和 Antigravity 服务，ProxyBridge 会在连接或重连后检查代理，并按需重启服务。
 
-<img src="docs/preview.png" alt="macOS 上的 ProxyBridge 主窗口，显示 SSH 主机、本机代理、服务器转发端口和流量" width="520">
+<img src="docs/preview.png" alt="macOS 上的 ProxyBridge 主窗口，显示 SSH 主机、本机代理、服务器转发端口和流量" width="523">
 
 ## 📦 下载
 
@@ -29,36 +29,14 @@ macOS 应用采用 ad hoc 签名。Intel Mac 可[从源码构建](#build)。
 test -n "$https_proxy" && curl --noproxy '' -I https://example.com/
 ```
 
-## 🔄 Codex 与 Antigravity
-
-服务进程在启动时继承环境变量。隧道就绪后，ProxyBridge 在后台检查当前远端账号下的服务，仅在其代理配置与当前会话不一致时尝试重启。
-
-- **Codex** 的 `app-server` 仅在确认空闲后重启。若服务持续繁忙，最多等待约 10 分钟。无法确认状态时跳过本次切换。
-- **Antigravity** 的远端 Hub（SSH 模式）在进程身份核验通过后直接重启。ProxyBridge 随后核验新进程的代理配置。**正在运行的任务和内置终端可能中断。**
-
-自动重启需要远端 Python 3.9+ 及 Linux 内核的 `pidfd` 支持。本机的 Codex 和 Antigravity 可以保持关闭。
-
-## ⚙️ 会话与远端配置
-
-每条隧道使用独立的代理凭据，由 SSH 在服务器的 `127.0.0.1` 上分配端口。同一远端账号同时支持一条连接。已建立的连接遇到可恢复的故障时，最多连续重试 5 次。窗口中的 ↑ 和 ↓ 分别统计服务器经隧道发送和接收的字节数，重连后继续累计。
-
-首次连接时，ProxyBridge 在远端 `~/.bashrc` 和必要的 Bash 登录文件中加入带有 `# ProxyBridge` 标记的加载行。它将会话状态和配置保存在 `~/.config/proxybridge/` 下。
-
-| 文件 | 用途 |
-| --- | --- |
-| `shell.sh` | 加载当前会话的代理环境变量。已加载此脚本的交互式 Bash 会在下次显示提示符时同步代理。 |
-| `active` | 保存当前会话的代理地址和凭据，权限为 `0600`。正常断开时删除，Bash 随后恢复原有代理环境。 |
-| `backups/` | 保存首次修改前已有的 Bash 启动文件。 |
-
-要移除远端配置，先断开连接，再从 Bash 启动文件中移除带有 `# ProxyBridge` 标记的行。确认所需备份已保留后，可删除 `~/.config/proxybridge/`。
-
 <a name="build"></a>
 
 ## 🛠️ 构建与测试
 
-构建需要 .NET 10 SDK 和 Python 3。在仓库根目录执行以下命令，即可将 Apple Silicon 发行包写入 `dist/`。
+构建需要 .NET 10 SDK 和 Python 3。在 macOS 上制作 DMG 时，还需在用于构建的 Python 环境中安装 `dmgbuild`。在仓库根目录运行以下命令可生成 Apple Silicon 发行包，输出位于 `dist/`。
 
 ```sh
+python3 -m pip install dmgbuild
 python3 packaging/publish.py --target osx-arm64 --output dist
 ```
 

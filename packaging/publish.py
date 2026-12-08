@@ -33,13 +33,18 @@ def zip_bundle(app, archive):
 
 
 def create_dmg(app, image):
-    with tempfile.TemporaryDirectory(dir=image.parent) as temp:
-        contents = Path(temp)
-        shutil.copytree(app, contents / app.name, symlinks=True)
-        (contents / "Applications").symlink_to("/Applications", target_is_directory=True)
-        subprocess.run(["/usr/bin/hdiutil", "create", "-volname", "ProxyBridge",
-                        "-srcfolder", str(contents), "-fs", "HFS+", "-format", "UDZO",
-                        "-nospotlight", str(image)], check=True)
+    from dmgbuild import build_dmg
+
+    build_dmg(str(image), "ProxyBridge", settings={
+        "format": "UDZO",
+        "files": [str(app)],
+        "symlinks": {"Applications": "/Applications"},
+        "background": str(Path(__file__).with_name("installer-background.tiff")),
+        "window_rect": ((160, 160), (500, 212)),
+        "icon_size": 80,
+        "text_size": 13,
+        "icon_locations": {app.name: (123, 91), "Applications": (377, 91)},
+    })
 
 
 def sign_bundle(app, signer):
