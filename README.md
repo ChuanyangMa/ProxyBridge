@@ -8,12 +8,12 @@ ProxyBridge 通过 SSH 反向端口转发，让远端 Linux 程序使用开发�
 
 从 [Releases](https://github.com/ChuanyangMa/ProxyBridge/releases/latest) 下载对应版本。两个平台的发行包均自带 .NET 运行时，本机需安装 OpenSSH 客户端。
 
-| 平台 | 下载文件 | 使用方式 |
-| --- | --- | --- |
-| Windows x64 | [ProxyBridge.exe](https://github.com/ChuanyangMa/ProxyBridge/releases/latest/download/ProxyBridge.exe) | 直接运行 |
-| macOS 14 及以上 · Apple Silicon | [ProxyBridge.macOS-arm64.dmg](https://github.com/ChuanyangMa/ProxyBridge/releases/latest/download/ProxyBridge.macOS-arm64.dmg) | 打开磁盘映像，将 `ProxyBridge.app` 拖入「应用程序」 |
+| 平台 | 下载 |
+| --- | --- |
+| Windows x64 | [下载 EXE](https://github.com/ChuanyangMa/ProxyBridge/releases/latest/download/ProxyBridge.exe) |
+| Mac（Apple 芯片） | [下载 DMG](https://github.com/ChuanyangMa/ProxyBridge/releases/latest/download/ProxyBridge.macOS-arm64.dmg) |
 
-macOS 应用采用 ad hoc 签名。Intel Mac 可[从源码构建](#build)。
+Mac 版需要 macOS 14 或更高版本，采用 ad hoc 签名。Intel Mac 可[从源码构建](#build)。
 
 ## 🔌 建立连接
 
