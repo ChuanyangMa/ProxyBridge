@@ -13,7 +13,7 @@ ProxyBridge 通过 SSH 反向端口转发，让远端 Linux 程序使用开发�
 | Windows x64 | [下载 EXE](https://github.com/ChuanyangMa/ProxyBridge/releases/latest/download/ProxyBridge.exe) |
 | Mac（Apple 芯片） | [下载 ZIP](https://github.com/ChuanyangMa/ProxyBridge/releases/latest/download/ProxyBridge.macOS-arm64.zip) |
 
-Mac 版需要 macOS 14 或更高版本。解压 ZIP 后，将 `ProxyBridge.app` 拖入「应用程序」。当前版本采用 ad hoc 签名，尚未经 Apple 公证。Intel Mac 可[从源码构建](#build)。
+Mac 版需要 macOS 14 或更高版本。解压 ZIP 后，双击 `ProxyBridge.app` 即可运行。当前版本采用 ad hoc 签名，尚未经 Apple 公证。Intel Mac 可[从源码构建](#build)。
 
 ## 🔌 建立连接
 
