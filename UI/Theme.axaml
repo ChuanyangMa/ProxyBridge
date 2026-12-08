@@ -1,0 +1,62 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Styles.Resources>
+    <Color x:Key="BridgeTeal">#008080</Color>
+    <SolidColorBrush x:Key="ActionFill" Color="{StaticResource BridgeTeal}"/>
+    <SolidColorBrush x:Key="ActionHover" Color="#006E6E"/>
+    <SolidColorBrush x:Key="ActionPressed" Color="#005A5A"/>
+    <SolidColorBrush x:Key="AccentInk" Color="#006767"/>
+    <SolidColorBrush x:Key="MainInk" Color="#203232"/>
+    <SolidColorBrush x:Key="LabelInk" Color="#405555"/>
+    <SolidColorBrush x:Key="MutedInk" Color="#536866"/>
+    <SolidColorBrush x:Key="WindowFill" Color="#F3F6F5"/>
+    <SolidColorBrush x:Key="PanelFill" Color="White"/>
+    <SolidColorBrush x:Key="PanelLine" Color="#D4DDDB"/>
+    <SolidColorBrush x:Key="FieldLine" Color="#819390"/>
+    <SolidColorBrush x:Key="ReadOnlyFill" Color="#EDF1F0"/>
+    <SolidColorBrush x:Key="TintFill" Color="#EFF7F6"/>
+    <SolidColorBrush x:Key="TintHover" Color="#DCEDEB"/>
+    <SolidColorBrush x:Key="TintPressed" Color="#CEE5E2"/>
+    <SolidColorBrush x:Key="TintLine" Color="#A1C2BE"/>
+    <SolidColorBrush x:Key="StatusIdle" Color="#768582"/>
+    <SolidColorBrush x:Key="StatusPending" Color="#93651D"/>
+    <SolidColorBrush x:Key="StatusError" Color="#AC4640"/>
+  </Styles.Resources>
+
+  <FluentTheme>
+    <FluentTheme.Palettes>
+      <ColorPaletteResources x:Key="Light" Accent="{StaticResource BridgeTeal}"/>
+    </FluentTheme.Palettes>
+  </FluentTheme>
+
+  <Style Selector="Window">
+    <Setter Property="Background" Value="{StaticResource WindowFill}"/>
+    <Setter Property="Foreground" Value="{StaticResource MainInk}"/>
+  </Style>
+  <Style Selector="Button.primary">
+    <Setter Property="Background" Value="{StaticResource ActionFill}"/>
+    <Setter Property="Foreground" Value="White"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource ActionHover}"/>
+    <Setter Property="Foreground" Value="White"/>
+  </Style>
+  <Style Selector="Button.primary:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource ActionPressed}"/>
+    <Setter Property="Foreground" Value="White"/>
+  </Style>
+  <Style Selector="Button.secondary">
+    <Setter Property="Background" Value="{StaticResource TintFill}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource TintLine}"/>
+    <Setter Property="Foreground" Value="{StaticResource AccentInk}"/>
+  </Style>
+  <Style Selector="Button.secondary:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource TintHover}"/>
+    <Setter Property="Foreground" Value="{StaticResource AccentInk}"/>
+  </Style>
+  <Style Selector="Button.secondary:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource TintPressed}"/>
+    <Setter Property="Foreground" Value="{StaticResource AccentInk}"/>
+  </Style>
+</Styles>

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifiers>win-x64;osx-arm64;osx-x64</RuntimeIdentifiers>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>ProxyBridge</AssemblyName>
+    <RootNamespace>ProxyBridge</RootNamespace>
+    <Product>ProxyBridge</Product>
+    <Version>1.0.0</Version>
+    <ApplicationIcon>Assets/ProxyBridge.ico</ApplicationIcon>
+    <Deterministic>true</Deterministic>
+    <DefaultItemExcludes>$(DefaultItemExcludes);checks/**;packaging/**;dist/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
+    <AvaloniaResource Include="Assets/ProxyBridge.ico" />
+    <EmbeddedResource Include="LICENSE" LogicalName="ProxyBridge.LICENSE" />
+    <EmbeddedResource Include="Assets/ThirdPartyNotices.txt" />
+    <EmbeddedResource Include="Remote/**/*.sh;Remote/**/*.py" LogicalName="ProxyBridge.Remote.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

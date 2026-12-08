@@ -1,0 +1,124 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ProxyBridge.MainWindow" Title="ProxyBridge"
+        Icon="/Assets/ProxyBridge.ico" WindowStartupLocation="CenterScreen"
+        Width="520" Height="428" MinWidth="416" MinHeight="300"
+        FontSize="14"
+        UseLayoutRounding="True">
+  <Window.Styles>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="Foreground" Value="{StaticResource LabelInk}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBox, ComboBox">
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="Background" Value="{StaticResource PanelFill}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource FieldLine}"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBlock.counter">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="HorizontalAlignment" Value="Left"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Border.rule">
+      <Setter Property="Height" Value="1"/>
+      <Setter Property="Background" Value="{StaticResource PanelLine}"/>
+      <Setter Property="Margin" Value="0,2"/>
+    </Style>
+    <Style Selector="Border#StatusDot">
+      <Setter Property="Background" Value="{StaticResource StatusIdle}"/>
+    </Style>
+    <Style Selector="Border#StatusDot.connected">
+      <Setter Property="Background" Value="{StaticResource ActionFill}"/>
+    </Style>
+    <Style Selector="Border#StatusDot.pending">
+      <Setter Property="Background" Value="{StaticResource StatusPending}"/>
+    </Style>
+    <Style Selector="Border#StatusDot.failed">
+      <Setter Property="Background" Value="{StaticResource StatusError}"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="*,Auto">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <Border Margin="16" Padding="16" CornerRadius="8"
+              Background="{StaticResource PanelFill}" BorderBrush="{StaticResource PanelLine}" BorderThickness="1"
+              VerticalAlignment="Top">
+        <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+              ColumnDefinitions="Auto,*" ColumnSpacing="16" RowSpacing="8">
+          <TextBlock Classes="label" Text="SSH 主机" Foreground="{StaticResource AccentInk}" FontWeight="SemiBold"/>
+          <ComboBox x:Name="HostBox" Grid.Column="1" IsEditable="True" PlaceholderText="选择或输入主机"
+                    VerticalContentAlignment="Center"
+                    Background="{StaticResource TintFill}" BorderBrush="{StaticResource TintLine}"
+                    HorizontalContentAlignment="Stretch" AutomationProperties.Name="SSH 主机"/>
+
+          <Border Classes="rule" Grid.Row="1" Grid.ColumnSpan="2"/>
+
+          <TextBlock Classes="label" Grid.Row="2" Text="远端地址"/>
+          <TextBox x:Name="AddressBox" Grid.Row="2" Grid.Column="1" AutomationProperties.Name="远端地址"/>
+
+          <TextBlock Classes="label" Grid.Row="3" Text="用户名"/>
+          <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto,64" ColumnSpacing="8">
+            <TextBox x:Name="UserBox" AutomationProperties.Name="用户名"/>
+            <TextBlock Classes="label" Grid.Column="1" Text="SSH 端口" Margin="2,0,0,0"/>
+            <TextBox x:Name="PortBox" Grid.Column="2" Text="22" TextAlignment="Center"
+                     Padding="{OnPlatform '5,7,7,4', Windows='5,6,7,5'}"
+                     AutomationProperties.Name="SSH 端口"/>
+          </Grid>
+
+          <TextBlock Classes="label" Grid.Row="4" Text="密码"/>
+          <TextBox x:Name="PasswordBox" Grid.Row="4" Grid.Column="1" Watermark="密钥登录可留空"
+                   PasswordChar="●" IsUndoEnabled="False" AutomationProperties.Name="SSH 密码，可留空"/>
+
+          <Border Classes="rule" Grid.Row="5" Grid.ColumnSpan="2"/>
+
+          <TextBlock Classes="label" Grid.Row="6" Text="本机代理"/>
+          <Grid Grid.Row="6" Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox x:Name="ProxyBox" Watermark="地址:端口" AutomationProperties.Name="本机代理"/>
+            <Button x:Name="DetectButton" Grid.Column="1" Classes="secondary" Content="检测代理" FontSize="13"
+                    Padding="10,3"/>
+          </Grid>
+
+          <TextBlock Classes="label" Grid.Row="7" Text="服务器转发端口"/>
+          <TextBox x:Name="ForwardBox" Grid.Row="7" Grid.Column="1" IsReadOnly="True" Text="自动分配"
+                   Background="{StaticResource ReadOnlyFill}" Foreground="{StaticResource MutedInk}"
+                   BorderBrush="{StaticResource PanelLine}" AutomationProperties.Name="服务器转发端口"/>
+
+          <Border Classes="rule" Grid.Row="8" Grid.ColumnSpan="2"/>
+
+          <TextBlock Classes="label" Grid.Row="9" Text="本次转发流量"/>
+          <Grid Grid.Row="9" Grid.Column="1" ColumnDefinitions="*,*" ColumnSpacing="8" MinHeight="24">
+            <TextBlock x:Name="UploadText" Classes="counter" Text="↑ 0 B" Foreground="{StaticResource AccentInk}"
+                       ToolTip.Tip="从服务器上传"/>
+            <TextBlock x:Name="DownloadText" Classes="counter" Grid.Column="1" Text="↓ 0 B" Foreground="{StaticResource MutedInk}"
+                       ToolTip.Tip="下载到服务器"/>
+          </Grid>
+        </Grid>
+      </Border>
+    </ScrollViewer>
+
+    <Border Grid.Row="1" Background="{StaticResource PanelFill}" BorderBrush="{StaticResource PanelLine}" BorderThickness="0,1,0,0" Padding="16,10">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+        <Border x:Name="StatusDot" Width="7" Height="7" CornerRadius="4"
+                VerticalAlignment="Center"/>
+        <TextBlock x:Name="StatusText" Grid.Column="1" Text="未连接" FontSize="13" Foreground="{StaticResource LabelInk}"
+                   VerticalAlignment="Center" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
+                   AutomationProperties.LiveSetting="Polite"/>
+        <Button x:Name="ActionButton" Grid.Column="2" Classes="primary" MinWidth="98" Content="连接"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>
