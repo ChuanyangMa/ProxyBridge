@@ -236,7 +236,7 @@ public partial class MainWindow : Window
         DetectButton.IsEnabled = !active && !_detecting;
         ActionButton.IsEnabled = !_closing && !_stopping && !_resolving;
         ActionButton.Content = _stopping ? "正在断开…" : active ? "断开" : "连接";
-        ForwardBox.Text = _engine.RemotePort > 0 && _engine.IsConnected
+        ForwardPortText.Text = _engine.RemotePort > 0 && _engine.IsConnected
             ? _engine.RemotePort.ToString(CultureInfo.InvariantCulture) : "自动分配";
         _timer.IsEnabled = active && !_closing;
         RefreshTraffic();

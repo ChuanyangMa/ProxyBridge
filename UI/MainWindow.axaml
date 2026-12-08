@@ -61,7 +61,7 @@
               ColumnDefinitions="Auto,*" ColumnSpacing="16" RowSpacing="8">
           <TextBlock Classes="label" Text="SSH 主机" Foreground="{StaticResource AccentInk}" FontWeight="SemiBold"/>
           <ComboBox x:Name="HostBox" Grid.Column="1" IsEditable="True" PlaceholderText="选择或输入主机"
-                    VerticalContentAlignment="Center"
+                    VerticalContentAlignment="Center" Padding="{OnPlatform '12,5,0,7', macOS='12,7,0,5'}"
                     Background="{StaticResource TintFill}" BorderBrush="{StaticResource TintLine}"
                     HorizontalContentAlignment="Stretch" AutomationProperties.Name="SSH 主机"/>
 
@@ -93,9 +93,11 @@
           </Grid>
 
           <TextBlock Classes="label" Grid.Row="7" Text="服务器转发端口"/>
-          <TextBox x:Name="ForwardBox" Grid.Row="7" Grid.Column="1" IsReadOnly="True" Text="自动分配"
-                   Background="{StaticResource ReadOnlyFill}" Foreground="{StaticResource MutedInk}"
-                   BorderBrush="{StaticResource PanelLine}" AutomationProperties.Name="服务器转发端口"/>
+          <Border Grid.Row="7" Grid.Column="1" MinHeight="32" Padding="10,0" CornerRadius="5"
+                  Background="{StaticResource ReadOnlyFill}" BorderBrush="{StaticResource PanelLine}" BorderThickness="1">
+            <TextBlock x:Name="ForwardPortText" Text="自动分配" VerticalAlignment="Center"
+                       Foreground="{StaticResource MutedInk}" AutomationProperties.HelpText="服务器转发端口"/>
+          </Border>
 
           <Border Classes="rule" Grid.Row="8" Grid.ColumnSpan="2"/>
 
