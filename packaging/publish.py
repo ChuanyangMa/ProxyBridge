@@ -32,6 +32,16 @@ def zip_bundle(app, archive):
                 shutil.copyfileobj(src, dst)
 
 
+def create_dmg(app, image):
+    with tempfile.TemporaryDirectory(dir=image.parent) as temp:
+        contents = Path(temp)
+        shutil.copytree(app, contents / app.name, symlinks=True)
+        (contents / "Applications").symlink_to("/Applications", target_is_directory=True)
+        subprocess.run(["/usr/bin/hdiutil", "create", "-volname", "ProxyBridge",
+                        "-srcfolder", str(contents), "-fs", "HFS+", "-format", "UDZO",
+                        "-nospotlight", str(image)], check=True)
+
+
 def sign_bundle(app, signer):
     executable_dir = app / "Contents/MacOS"
     before = managed_payload(executable_dir / "ProxyBridge")
@@ -80,9 +90,14 @@ def publish(options, target, stage):
                                CFBundleVersion="1", LSMinimumSystemVersion="14.0",
                                NSHighResolutionCapable=True, NSPrincipalClass="NSApplication"), f)
         sign_bundle(app, options.signer)
-        label = "AppleSilicon" if target == "osx-arm64" else "Intel"
-        result = stage / ("ProxyBridge-macOS-" + label + ".zip")
-        zip_bundle(app, result)
+        if sys.platform == "darwin":
+            architecture = target.split("-", 1)[1]
+            result = stage / f"ProxyBridge.macOS-{architecture}.dmg"
+            create_dmg(app, result)
+        else:
+            label = "AppleSilicon" if target == "osx-arm64" else "Intel"
+            result = stage / f"ProxyBridge-macOS-{label}.zip"
+            zip_bundle(app, result)
     os.replace(result, options.output / result.name)
 
 
