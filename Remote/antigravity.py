@@ -76,6 +76,9 @@ def _valid_argv(argv, exe, version, token):
         "--https_server_port": "0", "--api_server_url": "https://generativelanguage.googleapis.com",
         "--cloud_code_endpoint": "https://daily-cloudcode-pa.googleapis.com",
     }
+    # Hub 2.42.0 explicitly requests an ephemeral HTTP port. Older builds omit it.
+    if "--http_server_port" in argv:
+        expected["--http_server_port"] = "0"
     if "--csrf_token" in argv:
         expected["--csrf_token"] = token
     if not argv or argv[0] != exe:

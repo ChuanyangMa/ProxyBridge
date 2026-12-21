@@ -34,6 +34,16 @@ class ProbeTests(unittest.TestCase):
             return ag._valid_argv(args, s.exe, s.version, s._csrf_token)
         self.assertTrue(valid(argv))
         self.assertTrue(valid(argv + ["--csrf_token", s._csrf_token]))
+        # Hub 2.42.0 requests a dynamically assigned HTTP port alongside HTTPS.
+        port = ["--http_server_port", "0"]
+        index = argv.index("--app_data_dir")
+        current = argv[:index] + port + argv[index:]
+        current[current.index("--override_ide_version") + 1] = "2.42.0"
+        self.assertTrue(ag._valid_argv(current, s.exe, "2.42.0", s._csrf_token))
+        self.assertTrue(valid(argv + port + ["--csrf_token", s._csrf_token]))
+        for suffix in (port[:1], port + port, ["--http_server_port", "8080"], port + ["--unknown"]):
+            with self.subTest(suffix=suffix):
+                self.assertFalse(valid(argv + suffix))
         for altered in (argv[1:], argv[:-1], argv + ["--app_data_dir", "other"],
                         argv + ["--csrf_token", "wrong"], argv + ["--unknown"]):
             self.assertFalse(valid(altered))
@@ -43,8 +53,11 @@ class ProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             home = Path(home)
             self.assertIsNone(ag.inspect_server(home))
+            # Keep all trusted directories private even with a group-writable umask.
+            (home / ".gemini").mkdir(mode=0o700)
+            (home / ".gemini" / ag.APP_DIR).mkdir(mode=0o700)
             directory = home / ".gemini" / ag.APP_DIR / "daemon"
-            directory.mkdir(mode=0o700, parents=True)
+            directory.mkdir(mode=0o700)
             path = directory / ag.DISCOVERY_NAME
             path.write_text(json.dumps({"pid": 2147483647, "lsVersion": "2.37.0", "httpPort": 3023,
                                         "csrfToken": "fixture"}))
@@ -53,6 +66,7 @@ class ProbeTests(unittest.TestCase):
                 ag.inspect_server(home)
             marker = directory / (ag.DISCOVERY_NAME + ".host")
             marker.write_text("other-host.invalid 2147483647")
+            marker.chmod(0o600)
             with self.assertRaisesRegex(ag.AntigravityProbeError, "HOST_MISMATCH"):
                 ag.inspect_server(home)
             path.chmod(0o666)
