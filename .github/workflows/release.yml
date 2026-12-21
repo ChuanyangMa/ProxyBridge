@@ -2,6 +2,15 @@ name: Release ProxyBridge
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to publish
+        type: string
+        required: true
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: read
@@ -12,10 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - name: Check version and Linux service lifecycle
         run: |
-          python3 -c 'import os, xml.etree.ElementTree as ET; assert os.environ["GITHUB_REF_NAME"] == "v" + ET.parse("ProxyBridge.csproj").findtext("PropertyGroup/Version")'
+          python3 -c 'import os, xml.etree.ElementTree as ET; assert os.environ["RELEASE_TAG"] == "v" + ET.parse("ProxyBridge.csproj").findtext("PropertyGroup/Version")'
           python3 -B -m unittest discover -s checks/remote -v
 
   build:
@@ -23,6 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
@@ -53,5 +64,5 @@ jobs:
         run: |
           test -s ProxyBridge.exe
           test -s ProxyBridge.macOS-arm64.dmg
-          gh release create "$GITHUB_REF_NAME" ProxyBridge.exe ProxyBridge.macOS-arm64.dmg \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "ProxyBridge $GITHUB_REF_NAME" --notes-from-tag
+          gh release create "$RELEASE_TAG" ProxyBridge.exe ProxyBridge.macOS-arm64.dmg \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "ProxyBridge $RELEASE_TAG" --notes-from-tag
