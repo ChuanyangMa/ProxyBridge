@@ -55,6 +55,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: desktop
@@ -65,4 +69,4 @@ jobs:
           test -s ProxyBridge.exe
           test -s ProxyBridge.macOS-arm64.dmg
           gh release create "$RELEASE_TAG" ProxyBridge.exe ProxyBridge.macOS-arm64.dmg \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "ProxyBridge $RELEASE_TAG" --notes-from-tag
+            --verify-tag --title "ProxyBridge $RELEASE_TAG" --notes-from-tag
