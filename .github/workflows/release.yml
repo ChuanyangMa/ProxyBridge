@@ -28,8 +28,25 @@ jobs:
           python3 -c 'import os, xml.etree.ElementTree as ET; assert os.environ["RELEASE_TAG"] == "v" + ET.parse("ProxyBridge.csproj").findtext("PropertyGroup/Version")'
           python3 -B -m unittest discover -s checks/remote -v
 
-  build:
-    runs-on: macos-15
+  build-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: python3 packaging/publish.py --target win-x64 --output dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: dist/ProxyBridge.exe
+          if-no-files-found: error
+
+  build-macos:
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,15 +59,15 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install dmgbuild
-      - run: python packaging/publish.py --target win-x64 --target osx-arm64 --output dist
+      - run: python packaging/publish.py --target osx-arm64 --output dist
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop
-          path: dist/*
+          name: desktop-macos
+          path: dist/ProxyBridge.macOS-arm64.dmg
           if-no-files-found: error
 
   release:
-    needs: [test, build]
+    needs: [test, build-windows, build-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -61,7 +78,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: desktop
+          pattern: desktop-*
+          merge-multiple: true
       - name: Publish both installers
         env:
           GH_TOKEN: ${{ github.token }}
