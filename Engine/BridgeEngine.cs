@@ -290,21 +290,18 @@ public sealed class BridgeEngine : IDisposable
     {
         return raw switch
         {
-            "SWITCHING" => ("已连接（正在刷新远端 Antigravity 代理…）", BridgeStatusKind.Connected),
-            "UPDATED" => ("已连接（远端 Antigravity 代理已刷新）", BridgeStatusKind.Connected),
-            "CURRENT" => ("已连接", BridgeStatusKind.Connected),
-            "UNSUPPORTED" => ("已连接（当前服务器内核不支持自动刷新 Antigravity）", BridgeStatusKind.Warning),
-            "ERROR:ANTIGRAVITY_UNTRUSTED_PATH" => ("已连接，但远端 Antigravity 未刷新：目录权限不安全（可检查 ~/.gemini 写权限）", BridgeStatusKind.Warning),
-            "ERROR:ANTIGRAVITY_HOST_MISMATCH" => ("已连接，但远端 Antigravity 未刷新：服务记录属于其他主机", BridgeStatusKind.Warning),
-            "ERROR:ANTIGRAVITY_OWNER_MISMATCH" => ("已连接，但远端 Antigravity 未刷新：服务进程不属于当前用户", BridgeStatusKind.Warning),
+            "SWITCHING" or "UPDATED" or "CURRENT" or "UNSUPPORTED" => null,
+            "ERROR:ANTIGRAVITY_UNTRUSTED_PATH" => ("已连接，部分远端后台服务未刷新：目录权限不安全", BridgeStatusKind.Warning),
+            "ERROR:ANTIGRAVITY_HOST_MISMATCH" => ("已连接，部分远端后台服务未刷新：服务记录属于其他主机", BridgeStatusKind.Warning),
+            "ERROR:ANTIGRAVITY_OWNER_MISMATCH" => ("已连接，部分远端后台服务未刷新：服务进程不属于当前用户", BridgeStatusKind.Warning),
             "ERROR:ANTIGRAVITY_LOG_CHANGED" or "ERROR:ANTIGRAVITY_ROOT_UNVERIFIED" =>
-                ("已连接，但远端 Antigravity 未刷新：服务目录或日志权限未通过校验", BridgeStatusKind.Warning),
+                ("已连接，部分远端后台服务未刷新：服务目录或日志权限未通过校验", BridgeStatusKind.Warning),
             "ERROR:ANTIGRAVITY_DID_NOT_EXIT" or "ERROR:ANTIGRAVITY_START_FAILED" or
             "ERROR:ANTIGRAVITY_START_UNCONFIRMED" or "ERROR:ANTIGRAVITY_REPLACEMENT_RUNNING" =>
-                ("已连接，但远端 Antigravity 重启未完成，请手动重连 Antigravity", BridgeStatusKind.Warning),
-            "UNKNOWN" => ("已连接，但未能自动刷新远端 Antigravity（可手动重连）", BridgeStatusKind.Warning),
+                ("已连接，部分远端后台服务重启未完成，请手动重连", BridgeStatusKind.Warning),
+            "UNKNOWN" => ("已连接，部分远端后台服务未自动刷新（可手动重连）", BridgeStatusKind.Warning),
             _ when raw.StartsWith("ERROR:ANTIGRAVITY_", StringComparison.Ordinal) =>
-                ("已连接，但未能自动刷新远端 Antigravity（请查看日志或手动重连）", BridgeStatusKind.Warning),
+                ("已连接，部分远端后台服务未自动刷新（请查看日志或手动重连）", BridgeStatusKind.Warning),
             _ => null
         };
     }

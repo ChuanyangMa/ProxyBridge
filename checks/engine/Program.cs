@@ -84,9 +84,10 @@ using (var stopped = new BridgeEngine())
         events[^1].Kind == BridgeStatusKind.Error, "failed session emits error status with session id");
     await stopped.StopAsync();
 }
-Check(BridgeEngine.FormatAntigravityStatus("UPDATED") is { Kind: BridgeStatusKind.Connected }, "Antigravity updated status");
+Check(BridgeEngine.FormatAntigravityStatus("UPDATED") is null && BridgeEngine.FormatAntigravityStatus("SWITCHING") is null,
+    "remote service refresh success keeps generic connected status");
 Check(BridgeEngine.FormatAntigravityStatus("ERROR:ANTIGRAVITY_UNTRUSTED_PATH") is { Kind: BridgeStatusKind.Warning } untrusted &&
-    untrusted.Message.Contains(".gemini", StringComparison.Ordinal), "Antigravity untrusted path warning");
+    !untrusted.Message.Contains("Antigravity", StringComparison.OrdinalIgnoreCase), "remote service untrusted path warning stays generic");
 Check(BridgeEngine.FormatAntigravityStatus("UNEXPECTED_RAW_LINE") is null, "unknown Antigravity output ignored");
 if (args.Length == 0) return 0;
 
