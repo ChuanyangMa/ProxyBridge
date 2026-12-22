@@ -19,6 +19,32 @@ class RestartError(Exception):
     pass
 
 
+def _is_private_group(gid, uid):
+    try:
+        import grp
+        import pwd
+    except ImportError:
+        return False
+    try:
+        user = pwd.getpwuid(uid)
+        if gid != user.pw_gid:
+            return False
+        group = grp.getgrgid(gid)
+        if group.gr_name != user.pw_name or any(member != user.pw_name for member in group.gr_mem):
+            return False
+        return not any(entry.pw_uid != uid and entry.pw_gid == gid for entry in pwd.getpwall())
+    except KeyError:
+        return False
+
+
+def _writable_by_others(info):
+    if info.st_mode & 0o002:
+        return True
+    if info.st_mode & 0o020:
+        return not _is_private_group(info.st_gid, os.getuid())
+    return False
+
+
 # SHA-256 of the Hub 2.37/2.38 bootstrapScript.js keeper.
 KEEPER_SHA256 = "f6e3afcfbec5cab205f31e7f1545d7bc9f98012728f4c21385b700dc2360bb15"
 
@@ -140,7 +166,8 @@ def _prepare(home, server, root, disc, resources, common):
     if not mask:
         raise RestartError("ANTIGRAVITY_UMASK_UNKNOWN")
     log = root / "data" / ("ls-%s.log" % server.version)
-    if log.parent.is_symlink() or log.parent.stat().st_uid != os.getuid() or log.parent.stat().st_mode & 0o022:
+    log_dir = log.parent.lstat()
+    if not stat.S_ISDIR(log_dir.st_mode) or log_dir.st_uid != os.getuid() or _writable_by_others(log_dir):
         raise RestartError("ANTIGRAVITY_LOG_CHANGED")
     stdout = _open_log(log, 1, snapshot, resources, common)
     stderr = _open_log(log, 2, snapshot, resources, common)
@@ -265,7 +292,8 @@ def restart(home, server, url, live, probe, common):
         return "UNSUPPORTED"
     root = Path(home) / ".antigravity-hub-server"
     disc = Path(home) / ".gemini" / "antigravity" / "daemon" / probe.DISCOVERY_NAME
-    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o022:
+    root_info = root.lstat()
+    if not stat.S_ISDIR(root_info.st_mode) or root_info.st_uid != os.getuid() or _writable_by_others(root_info):
         raise RestartError("ANTIGRAVITY_ROOT_UNVERIFIED")
     with _install_lock(root, common) as acquired, contextlib.ExitStack() as resources:
         if not acquired or not _still_live(live):

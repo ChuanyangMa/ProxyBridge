@@ -47,5 +47,73 @@ internal static class MacLocalProxyChecks
             "proxy verification targets its temporary loopback listener");
         await stream.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray(), deadline.Token);
         check(!await verified, "HTTP 200 without a functioning CONNECT tunnel fails verification");
+
+        // Probe status differentiation: 407 auth required, non-HTTP (SOCKS5), refused, and working CONNECT tunnel.
+        using (var authServer = new TcpListener(IPAddress.Loopback, 0))
+        {
+            authServer.Start();
+            var ep = (IPEndPoint)authServer.LocalEndpoint;
+            var probe = LocalProxyProbe.ProbeAsync(ep, deadline.Token);
+            using var client = await authServer.AcceptTcpClientAsync(deadline.Token);
+            using var s = client.GetStream();
+            var buf = new byte[512];
+            _ = await s.ReadAsync(buf, deadline.Token);
+            await s.WriteAsync("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n"u8.ToArray(), deadline.Token);
+            check(await probe == LocalProxyProbeStatus.AuthRequired, "proxy probe detects 407 auth required");
+        }
+
+        using (var socksServer = new TcpListener(IPAddress.Loopback, 0))
+        {
+            socksServer.Start();
+            var ep = (IPEndPoint)socksServer.LocalEndpoint;
+            var probe = LocalProxyProbe.ProbeAsync(ep, deadline.Token);
+            using var client = await socksServer.AcceptTcpClientAsync(deadline.Token);
+            using var s = client.GetStream();
+            var buf = new byte[512];
+            _ = await s.ReadAsync(buf, deadline.Token);
+            await s.WriteAsync(new byte[] { 0x05, 0x00 }, deadline.Token);
+            check(await probe == LocalProxyProbeStatus.InvalidResponse, "proxy probe rejects non-HTTP (SOCKS) port");
+        }
+
+        int unusedPort;
+        using (var unused = new TcpListener(IPAddress.Loopback, 0))
+        {
+            unused.Start();
+            unusedPort = ((IPEndPoint)unused.LocalEndpoint).Port;
+        }
+        var refused = await LocalProxyProbe.ProbeAsync(new IPEndPoint(IPAddress.Loopback, unusedPort), deadline.Token);
+        check(refused is LocalProxyProbeStatus.Refused or LocalProxyProbeStatus.Timeout, "proxy probe handles closed loopback port");
+
+        // Working HTTP CONNECT tunnel passes verification and wins concurrent candidate detection.
+        using (var goodProxy = new TcpListener(IPAddress.Loopback, 0))
+        {
+            goodProxy.Start();
+            var ep = (IPEndPoint)goodProxy.LocalEndpoint;
+            var serve = Task.Run(async () =>
+            {
+                using var client = await goodProxy.AcceptTcpClientAsync(deadline.Token);
+                using var clientStream = client.GetStream();
+                using var sr = new StreamReader(clientStream, Encoding.ASCII, false, 1024, leaveOpen: true);
+                var reqLine = await sr.ReadLineAsync(deadline.Token);
+                while (!string.IsNullOrEmpty(await sr.ReadLineAsync(deadline.Token))) { }
+                var target = reqLine!.Split(' ')[1].Split(':');
+                using var upstream = new TcpClient();
+                await upstream.ConnectAsync(target[0], int.Parse(target[1]), deadline.Token);
+                await clientStream.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray(), deadline.Token);
+                using var upStream = upstream.GetStream();
+                var up = clientStream.CopyToAsync(upStream, deadline.Token);
+                var down = upStream.CopyToAsync(clientStream, deadline.Token);
+                await Task.WhenAny(up, down);
+            }, deadline.Token);
+            var detected = await LocalProxyProbe.DetectFirstVerifiedAsync(
+                [new IPEndPoint(IPAddress.Loopback, unusedPort), ep], deadline.Token);
+            check(detected == ep.ToString(), "concurrent loopback probe finds working HTTP CONNECT proxy");
+            await serve.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        var manualInvalid = await SystemProxy.VerifyManualInputAsync("7890", deadline.Token);
+        check(manualInvalid.Kind == ProxyDetectionKind.ManualInvalid && manualInvalid.IsError, "manual port-only input rejected clearly");
+        var manualNonLoopback = await SystemProxy.VerifyManualInputAsync("192.0.2.10:7890", deadline.Token);
+        check(manualNonLoopback.Kind == ProxyDetectionKind.ManualUnverified && !manualNonLoopback.IsError, "manual non-loopback address kept without external probe");
     }
 }

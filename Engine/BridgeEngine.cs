@@ -4,19 +4,32 @@ using System.Text;
 
 namespace ProxyBridge;
 
+public enum BridgeStatusKind
+{
+    Pending,
+    Connected,
+    Warning,
+    Error,
+    Disconnected
+}
+
+public readonly record struct BridgeStatusEvent(int SessionId, string Message, BridgeStatusKind Kind);
+
 public sealed class BridgeEngine : IDisposable
 {
     private readonly object gate = new();
     private CancellationTokenSource? lifetime;
     private Task worker = Task.CompletedTask;
     private ProxyGateway? gateway;
-    private int remotePort;
+    private int remotePort, sessionId;
     private bool connected, disposed;
     private long uploaded, downloaded;
 
     public event Action<string>? Status;
+    public event Action<BridgeStatusEvent>? StatusChanged;
     public Func<string, Task<bool>>? ConfirmHost { get; set; }
     public Func<string, Task<string?>>? PromptSecret { get; set; }
+    public int SessionId { get { lock (gate) return sessionId; } }
     public bool IsActive { get { lock (gate) return lifetime is not null; } }
     public bool IsConnected { get { lock (gate) return connected; } }
     public int RemotePort { get { lock (gate) return remotePort; } }
@@ -32,8 +45,11 @@ public sealed class BridgeEngine : IDisposable
             if (lifetime is not null) throw new InvalidOperationException("连接正在运行。");
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var source = lifetime = new CancellationTokenSource();
+            var currentSessionId = ++sessionId;
             uploaded = downloaded = 0;
-            worker = Task.Run(() => SuperviseAsync(options, ready, source));
+            Diagnostics.Write("engine",
+                $"session={currentSessionId} start target={options} auth={(options.Password.Length > 0 ? "password" : "publickey")} proxy={options.ProxyHost}:{options.ProxyPort}");
+            worker = Task.Run(() => SuperviseAsync(currentSessionId, options, ready, source));
             return ready.Task;
         }
     }
@@ -47,7 +63,14 @@ public sealed class BridgeEngine : IDisposable
         }
     }
 
-    private async Task SuperviseAsync(BridgeOptions options, TaskCompletionSource first, CancellationTokenSource source)
+    private void EmitStatus(int currentSessionId, string message, BridgeStatusKind kind)
+    {
+        Diagnostics.Write("engine", $"session={currentSessionId} kind={kind} status={message}");
+        StatusChanged?.Invoke(new BridgeStatusEvent(currentSessionId, message, kind));
+        Status?.Invoke(message);
+    }
+
+    private async Task SuperviseAsync(int currentSessionId, BridgeOptions options, TaskCompletionSource first, CancellationTokenSource source)
     {
         var token = source.Token;
         var attempts = 0;
@@ -59,46 +82,71 @@ public sealed class BridgeEngine : IDisposable
                 token.ThrowIfCancellationRequested();
                 if (attempts > 0)
                 {
-                    Status?.Invoke($"连接中断，正在重连（{attempts}/5）…");
+                    EmitStatus(currentSessionId, $"连接中断，正在重连（{attempts}/5）…", BridgeStatusKind.Pending);
                     await Task.Delay(TimeSpan.FromSeconds(1 << (attempts - 1)), token).ConfigureAwait(false);
                 }
-                else Status?.Invoke("正在连接 SSH…");
+                else EmitStatus(currentSessionId, "正在连接 SSH…", BridgeStatusKind.Pending);
                 try
                 {
-                    await RunSessionAsync(options, () =>
+                    await RunSessionAsync(currentSessionId, options, () =>
                     {
                         attempts = 0;
-                        Status?.Invoke("已连接");
+                        EmitStatus(currentSessionId, "已连接", BridgeStatusKind.Connected);
                         first.TrySetResult();
                     }, token).ConfigureAwait(false);
                 }
                 catch (ConnectionFailure e) when (e.Retryable && first.Task.IsCompletedSuccessfully && attempts < 5)
                 {
+                    Diagnostics.Write("engine", $"session={currentSessionId} retryable_failure={e.Message}");
                     attempts++;
                 }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (ConnectionFailure e) { error = e.Message; }
-        catch (Win32Exception) { error = "无法启动 OpenSSH，请检查系统 SSH 客户端。"; }
-        catch (Exception) { error = "无法建立代理连接，请检查本机代理与 SSH 配置。"; }
+        catch (ConnectionFailure e)
+        {
+            Diagnostics.Write("engine", $"session={currentSessionId} connection_failure={e.Message}");
+            error = e.Message;
+        }
+        catch (Win32Exception e)
+        {
+            Diagnostics.Write("engine", $"session={currentSessionId} win32_error=0x{e.NativeErrorCode:X}");
+            error = "无法启动 OpenSSH，请检查系统 SSH 客户端。";
+        }
+        catch (Exception e)
+        {
+            Diagnostics.Write("engine", $"session={currentSessionId} unexpected_error={e.GetType().Name}");
+            error = "无法建立代理连接，请检查本机代理与 SSH 配置。";
+        }
         finally
         {
             lock (gate) { connected = false; remotePort = 0; lifetime = null; }
             source.Dispose();
-            Status?.Invoke(error ?? "已断开");
-            if (token.IsCancellationRequested) first.TrySetCanceled(token);
-            else if (error is not null) first.TrySetException(new IOException(error));
+            if (token.IsCancellationRequested)
+            {
+                EmitStatus(currentSessionId, "已断开", BridgeStatusKind.Disconnected);
+                first.TrySetCanceled(token);
+            }
+            else if (error is not null)
+            {
+                EmitStatus(currentSessionId, error, BridgeStatusKind.Error);
+                first.TrySetException(new IOException(error));
+            }
+            else
+            {
+                EmitStatus(currentSessionId, "已断开", BridgeStatusKind.Disconnected);
+            }
         }
     }
 
-    private async Task RunSessionAsync(BridgeOptions options, Action ready, CancellationToken cancellation)
+    private async Task RunSessionAsync(int currentSessionId, BridgeOptions options, Action ready, CancellationToken cancellation)
     {
         var username = "pb" + SshSession.RandomToken(12);
         var password = SshSession.RandomToken(32);
         var marker = "PB_" + SshSession.RandomToken(16);
         using var proxy = new ProxyGateway();
         proxy.Start(options.ProxyHost, options.ProxyPort, username, password);
+        Diagnostics.Write("engine", $"session={currentSessionId} gateway_started local_port={proxy.LocalPort}");
         lock (gate) gateway = proxy;
         try
         {
@@ -106,6 +154,7 @@ public sealed class BridgeEngine : IDisposable
             using var process = new Process { StartInfo = SshSession.CreateStartInfo(options, proxy.LocalPort, prompts) };
             cancellation.ThrowIfCancellationRequested();
             if (!process.Start()) throw new ConnectionFailure("无法启动 SSH。");
+            Diagnostics.Write("engine", $"session={currentSessionId} ssh_started pid={process.Id}");
             prompts.Bind(process.Id);
             using var readers = new CancellationTokenSource();
             var allocation = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -117,6 +166,13 @@ public sealed class BridgeEngine : IDisposable
                 if (line.StartsWith(marker + ":READY:", StringComparison.Ordinal)) setup.TrySetResult(null);
                 else if (line.StartsWith(marker + ":ERROR:", StringComparison.Ordinal))
                     setup.TrySetResult(line[(marker.Length + 7)..]);
+                else if (line.StartsWith(marker + ":ANTIGRAVITY:", StringComparison.Ordinal))
+                {
+                    var raw = line[(marker.Length + 13)..].Trim();
+                    Diagnostics.Write("antigravity", $"session={currentSessionId} status={raw}");
+                    if (IsConnected && FormatAntigravityStatus(raw) is { } formatted)
+                        EmitStatus(currentSessionId, formatted.Message, formatted.Kind);
+                }
             }, readers.Token);
             var errors = ReadLinesAsync(process.StandardError, line =>
             {
@@ -126,24 +182,30 @@ public sealed class BridgeEngine : IDisposable
                 if (failure is not null && (diagnostic is null || diagnostic.Retryable)) diagnostic = failure;
             }, readers.Token);
             var exit = process.WaitForExitAsync();
-            var ended = ReadExitAsync(exit, output, errors, () => diagnostic);
+            var ended = ReadExitAsync(currentSessionId, process, exit, output, errors, () => diagnostic);
             Task? writing = null;
             try
             {
                 var port = await DuringConnection(allocation.Task, ended, cancellation).ConfigureAwait(false);
+                Diagnostics.Write("engine", $"session={currentSessionId} remote_port_allocated port={port}");
                 lock (gate) remotePort = port;
-                Status?.Invoke("正在验证代理…");
+                EmitStatus(currentSessionId, "正在验证代理…", BridgeStatusKind.Pending);
                 var script = RemoteSetup.Build(port, username, password, marker);
                 try
                 {
                     writing = SendScriptAsync(process.StandardInput.BaseStream, script, cancellation);
                     await writing.WaitAsync(TimeSpan.FromSeconds(30), cancellation).ConfigureAwait(false);
+                    Diagnostics.Write("engine", $"session={currentSessionId} remote_script_sent");
                 }
                 catch (IOException) { throw new ConnectionFailure("SSH 连接在配置代理时中断。", true); }
                 catch (TimeoutException)
                 { throw new ConnectionFailure("向服务器发送代理配置超时。", true); }
                 var result = await DuringConnection(setup.Task, ended, cancellation).ConfigureAwait(false);
-                if (result is not null) throw SetupFailure(result);
+                if (result is not null)
+                {
+                    Diagnostics.Write("engine", $"session={currentSessionId} remote_setup_error={result}");
+                    throw SetupFailure(result);
+                }
                 cancellation.ThrowIfCancellationRequested();
                 if (exit.IsCompleted) throw await ended.ConfigureAwait(false);
                 lock (gate) connected = true;
@@ -211,12 +273,40 @@ public sealed class BridgeEngine : IDisposable
         catch (IOException) { }
     }
 
-    private static async Task<ConnectionFailure> ReadExitAsync(Task exit, Task output, Task errors, Func<ConnectionFailure?> diagnose)
+    private static async Task<ConnectionFailure> ReadExitAsync(
+        int currentSessionId, Process process, Task exit, Task output, Task errors, Func<ConnectionFailure?> diagnose)
     {
         await exit.ConfigureAwait(false);
         try { await Task.WhenAll(output, errors).WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); }
         catch (TimeoutException) { }
-        return diagnose() ?? new ConnectionFailure("SSH 连接已中断，请检查网络及服务器状态。", true);
+        var failure = diagnose();
+        int? exitCode = null;
+        try { exitCode = process.ExitCode; } catch (InvalidOperationException) { }
+        Diagnostics.Write("engine", $"session={currentSessionId} ssh_exited code={exitCode} diagnosed={failure?.Message ?? "none"}");
+        return failure ?? new ConnectionFailure("SSH 连接已中断，请检查网络及服务器状态。", true);
+    }
+
+    internal static (string Message, BridgeStatusKind Kind)? FormatAntigravityStatus(string raw)
+    {
+        return raw switch
+        {
+            "SWITCHING" => ("已连接（正在刷新远端 Antigravity 代理…）", BridgeStatusKind.Connected),
+            "UPDATED" => ("已连接（远端 Antigravity 代理已刷新）", BridgeStatusKind.Connected),
+            "CURRENT" => ("已连接", BridgeStatusKind.Connected),
+            "UNSUPPORTED" => ("已连接（当前服务器内核不支持自动刷新 Antigravity）", BridgeStatusKind.Warning),
+            "ERROR:ANTIGRAVITY_UNTRUSTED_PATH" => ("已连接，但远端 Antigravity 未刷新：目录权限不安全（可检查 ~/.gemini 写权限）", BridgeStatusKind.Warning),
+            "ERROR:ANTIGRAVITY_HOST_MISMATCH" => ("已连接，但远端 Antigravity 未刷新：服务记录属于其他主机", BridgeStatusKind.Warning),
+            "ERROR:ANTIGRAVITY_OWNER_MISMATCH" => ("已连接，但远端 Antigravity 未刷新：服务进程不属于当前用户", BridgeStatusKind.Warning),
+            "ERROR:ANTIGRAVITY_LOG_CHANGED" or "ERROR:ANTIGRAVITY_ROOT_UNVERIFIED" =>
+                ("已连接，但远端 Antigravity 未刷新：服务目录或日志权限未通过校验", BridgeStatusKind.Warning),
+            "ERROR:ANTIGRAVITY_DID_NOT_EXIT" or "ERROR:ANTIGRAVITY_START_FAILED" or
+            "ERROR:ANTIGRAVITY_START_UNCONFIRMED" or "ERROR:ANTIGRAVITY_REPLACEMENT_RUNNING" =>
+                ("已连接，但远端 Antigravity 重启未完成，请手动重连 Antigravity", BridgeStatusKind.Warning),
+            "UNKNOWN" => ("已连接，但未能自动刷新远端 Antigravity（可手动重连）", BridgeStatusKind.Warning),
+            _ when raw.StartsWith("ERROR:ANTIGRAVITY_", StringComparison.Ordinal) =>
+                ("已连接，但未能自动刷新远端 Antigravity（请查看日志或手动重连）", BridgeStatusKind.Warning),
+            _ => null
+        };
     }
 
     private static ConnectionFailure SetupFailure(string reason)

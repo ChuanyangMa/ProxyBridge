@@ -4,10 +4,13 @@ import socket
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Remote"))
 import antigravity as ag
@@ -72,6 +75,48 @@ class ProbeTests(unittest.TestCase):
             path.chmod(0o666)
             with self.assertRaisesRegex(ag.AntigravityProbeError, "UNTRUSTED_PATH"):
                 ag.inspect_server(home)
+
+    def test_upg_private_group_policy(self):
+        uid, gid = 1000, 1000
+        user = SimpleNamespace(pw_name="alice", pw_uid=uid, pw_gid=gid)
+        other = SimpleNamespace(pw_name="bob", pw_uid=1001, pw_gid=1001)
+        shared_user = SimpleNamespace(pw_name="carol", pw_uid=1002, pw_gid=gid)
+        private_grp = SimpleNamespace(gr_name="alice", gr_gid=gid, gr_mem=[])
+        with mock.patch.object(ag.os, "getuid", create=True, return_value=uid):
+            fake_pwd = SimpleNamespace(getpwuid=lambda _: user, getpwall=lambda: [user, other])
+            fake_grp = SimpleNamespace(getgrgid=lambda _: private_grp)
+            with mock.patch.dict(sys.modules, {"pwd": fake_pwd, "grp": fake_grp}):
+                # Standard Ubuntu umask 0002 directory/file under UPG is trusted.
+                self.assertFalse(ag._writable_by_others(SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_gid=gid)))
+                self.assertFalse(ag._writable_by_others(SimpleNamespace(st_mode=stat.S_IFREG | 0o664, st_gid=gid)))
+                # World-writable is always rejected.
+                self.assertTrue(ag._writable_by_others(SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_gid=gid)))
+                # Different group is rejected.
+                self.assertTrue(ag._writable_by_others(SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_gid=1001)))
+            # Shared group member in gr_mem is rejected.
+            shared_grp = SimpleNamespace(gr_name="alice", gr_gid=gid, gr_mem=["bob"])
+            with mock.patch.dict(sys.modules, {"pwd": fake_pwd, "grp": SimpleNamespace(getgrgid=lambda _: shared_grp)}):
+                self.assertTrue(ag._writable_by_others(SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_gid=gid)))
+            # Non-matching group name (e.g. users/staff) is rejected.
+            users_grp = SimpleNamespace(gr_name="users", gr_gid=gid, gr_mem=[])
+            with mock.patch.dict(sys.modules, {"pwd": fake_pwd, "grp": SimpleNamespace(getgrgid=lambda _: users_grp)}):
+                self.assertTrue(ag._writable_by_others(SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_gid=gid)))
+            # Another user sharing the same primary gid is rejected.
+            shared_pwd = SimpleNamespace(getpwuid=lambda _: user, getpwall=lambda: [user, shared_user])
+            with mock.patch.dict(sys.modules, {"pwd": shared_pwd, "grp": fake_grp}):
+                self.assertTrue(ag._writable_by_others(SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_gid=gid)))
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux permissions")
+    def test_group_writable_gemini_dir_under_private_group(self):
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            home.chmod(0o750)
+            gemini = home / ".gemini"
+            gemini.mkdir()
+            gemini.chmod(0o775)
+            st = gemini.lstat()
+            if ag._is_private_group(st.st_gid, os.getuid()):
+                self.assertIsNone(ag.inspect_server(home))
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux TCP ownership data")
     def test_only_matching_process_and_listening_socket(self):

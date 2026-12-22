@@ -71,6 +71,8 @@ await using (var broker = new PromptBroker(text => SshSession.RespondAsync(text,
 }
 using (var stopped = new BridgeEngine())
 {
+    var events = new List<BridgeStatusEvent>();
+    stopped.StatusChanged += events.Add;
     var unused = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
     unused.Start();
     var port = ((System.Net.IPEndPoint)unused.LocalEndpoint).Port;
@@ -78,8 +80,14 @@ using (var stopped = new BridgeEngine())
     try { await stopped.StartAsync(options with { Alias = "", Port = port }).WaitAsync(TimeSpan.FromSeconds(20)); }
     catch (IOException) { }
     Check(!stopped.IsActive && !stopped.IsConnected && stopped.RemotePort == 0, "failed session cleanup");
+    Check(events.Count > 0 && events.All(e => e.SessionId == stopped.SessionId && e.SessionId > 0) &&
+        events[^1].Kind == BridgeStatusKind.Error, "failed session emits error status with session id");
     await stopped.StopAsync();
 }
+Check(BridgeEngine.FormatAntigravityStatus("UPDATED") is { Kind: BridgeStatusKind.Connected }, "Antigravity updated status");
+Check(BridgeEngine.FormatAntigravityStatus("ERROR:ANTIGRAVITY_UNTRUSTED_PATH") is { Kind: BridgeStatusKind.Warning } untrusted &&
+    untrusted.Message.Contains(".gemini", StringComparison.Ordinal), "Antigravity untrusted path warning");
+Check(BridgeEngine.FormatAntigravityStatus("UNEXPECTED_RAW_LINE") is null, "unknown Antigravity output ignored");
 if (args.Length == 0) return 0;
 
 var file = Path.GetFullPath(args[0]);

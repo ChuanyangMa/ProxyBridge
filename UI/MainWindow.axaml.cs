@@ -9,8 +9,9 @@ public partial class MainWindow : Window
     private static readonly string[] ByteUnits = ["B", "KiB", "MiB", "GiB", "TiB"];
     private readonly BridgeEngine _engine = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(350) };
-    private int _hostRevision, _sessionRevision;
+    private int _hostRevision, _sessionRevision, _activeSessionId;
     private bool _resolving, _detecting, _starting, _stopping, _closing, _allowClose;
+    private CancellationTokenSource? _detectCancellation;
     private ConnectionDialog? _dialog;
 
     public MainWindow()
@@ -21,27 +22,57 @@ public partial class MainWindow : Window
             if (change.Property == ComboBox.TextProperty)
                 _ = ResolveHostAsync(HostBox.Text?.Trim() ?? "");
         };
-        DetectButton.Click += async (_, _) => await DetectProxyAsync();
+        ProxyBox.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == TextBox.TextProperty)
+                CancelPendingDetection();
+        };
+        DetectButton.Click += async (_, _) =>
+        {
+            try { await DetectProxyAsync(userInitiated: true); }
+            catch (Exception ex)
+            {
+                Diagnostics.Write("ui", $"detect_click_unhandled={ex.GetType().Name}");
+                if (!_closing) ShowStatus(Diagnostics.FormatError(ex), true);
+            }
+        };
         ActionButton.Click += async (_, _) =>
         {
-            if (_engine.IsActive || _starting) await DisconnectAsync();
-            else await ConnectAsync();
+            try
+            {
+                if (_engine.IsActive || _starting) await DisconnectAsync();
+                else await ConnectAsync();
+            }
+            catch (Exception ex)
+            {
+                Diagnostics.Write("ui", $"action_click_unhandled={ex.GetType().Name}");
+                if (!_closing) ShowStatus(Diagnostics.FormatError(ex), true);
+            }
         };
-        _engine.Status += OnBridgeStatus;
+        _engine.StatusChanged += OnBridgeStatus;
         _engine.ConfirmHost = async text => await ShowPromptAsync(text, false) is not null;
         _engine.PromptSecret = text => ShowPromptAsync(text, true);
         _timer.Tick += (_, _) => RefreshTraffic();
         Opened += async (_, _) =>
         {
-            await Task.WhenAll(LoadAliasesAsync(), DetectProxyAsync());
+            await Task.WhenAll(LoadAliasesAsync(), DetectProxyAsync(userInitiated: false));
         };
         Closing += OnClosing;
         Closed += (_, _) =>
         {
+            CancelPendingDetection();
             _timer.Stop();
-            _engine.Status -= OnBridgeStatus;
+            _engine.StatusChanged -= OnBridgeStatus;
             _engine.Dispose();
         };
+    }
+
+    private void CancelPendingDetection()
+    {
+        var cts = _detectCancellation;
+        _detectCancellation = null;
+        if (cts is null) return;
+        try { cts.Cancel(); } catch (ObjectDisposedException) { }
     }
 
     private async Task LoadAliasesAsync()
@@ -87,7 +118,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            if (revision == _hostRevision && !_closing) ShowStatus(ex.Message, true);
+            if (revision == _hostRevision && !_closing) ShowStatus(Diagnostics.FormatError(ex), true);
         }
         finally
         {
@@ -99,29 +130,39 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task DetectProxyAsync()
+    private async Task DetectProxyAsync(bool userInitiated = true)
     {
         if (_detecting) return;
+        CancelPendingDetection();
+        using var cts = new CancellationTokenSource();
+        _detectCancellation = cts;
         _detecting = true;
         var original = ProxyBox.Text;
         Refresh();
         try
         {
-            var detected = await SystemProxy.DetectAsync();
-            if (_closing || _engine.IsActive || _starting || ProxyBox.Text != original) return;
-            if (detected is not null)
+            var result = await SystemProxy.DetectDetailedAsync(original, cts.Token);
+            if (_closing || _engine.IsActive || _starting || ProxyBox.Text != original || cts.IsCancellationRequested)
+                return;
+            Diagnostics.Write("proxy", $"detect user={userInitiated} kind={result.Kind} endpoint={result.Endpoint ?? "none"}");
+            if (result.Endpoint is not null &&
+                result.Kind is ProxyDetectionKind.SystemProxy or ProxyDetectionKind.LocalProxyDetected)
             {
-                ProxyBox.Text = detected;
-                ShowStatus("已检测到本机代理");
+                ProxyBox.Text = result.Endpoint;
             }
-            else ShowStatus("未检测到本机代理，请填写地址和端口。");
+            if (userInitiated || result.Endpoint is not null || string.IsNullOrWhiteSpace(original))
+                ShowStatus(result.Message, result.IsError);
         }
-        catch (Exception)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+        catch (Exception ex)
         {
-            if (!_closing && !_engine.IsActive) ShowStatus("无法检测本机代理，可手动填写。");
+            Diagnostics.Write("proxy", $"detect_error={ex.GetType().Name}");
+            if (!_closing && !_engine.IsActive && !cts.IsCancellationRequested)
+                ShowStatus("无法检测本机代理，可手动填写。");
         }
         finally
         {
+            if (ReferenceEquals(_detectCancellation, cts)) _detectCancellation = null;
             _detecting = false;
             Refresh();
         }
@@ -129,7 +170,13 @@ public partial class MainWindow : Window
 
     private async Task ConnectAsync()
     {
-        if (_starting || _stopping || _resolving || _closing) return;
+        if (_starting || _stopping || _resolving || _closing)
+        {
+            Diagnostics.Write("ui", $"connect_skipped starting={_starting} stopping={_stopping} resolving={_resolving} closing={_closing}");
+            if (_resolving && !_closing) ShowStatus("正在解析 SSH 主机配置，请稍候…");
+            return;
+        }
+        CancelPendingDetection();
         var address = AddressBox.Text?.Trim() ?? "";
         var user = UserBox.Text?.Trim() ?? "";
         if (address.Length == 0) { FieldError(AddressBox, "请填写远端地址。"); return; }
@@ -151,15 +198,18 @@ public partial class MainWindow : Window
         var revision = ++_sessionRevision;
         _starting = true;
         ShowStatus("正在连接…");
+        Diagnostics.Write("ui", $"connect_start rev={revision} target={options} proxy={proxyHost}:{proxyPort}");
         try
         {
             var start = _engine.StartAsync(options);
+            _activeSessionId = _engine.SessionId;
             Refresh();
             await start;
         }
         catch (Exception ex)
         {
-            if (!_closing && revision == _sessionRevision) ShowStatus(ex.Message, true);
+            Diagnostics.Write("ui", $"connect_failed rev={revision} type={ex.GetType().Name} msg={ex.Message}");
+            if (!_closing && revision == _sessionRevision) ShowStatus(Diagnostics.FormatError(ex), true);
         }
         finally
         {
@@ -180,6 +230,7 @@ public partial class MainWindow : Window
     {
         if (_stopping) return;
         ++_sessionRevision;
+        _activeSessionId = 0;
         _stopping = true;
         _dialog?.Close();
         Refresh();
@@ -188,7 +239,11 @@ public partial class MainWindow : Window
             await _engine.StopAsync();
             ShowStatus("已断开");
         }
-        catch (Exception ex) { ShowStatus(ex.Message, true); }
+        catch (Exception ex)
+        {
+            Diagnostics.Write("ui", $"disconnect_failed type={ex.GetType().Name} msg={ex.Message}");
+            ShowStatus(Diagnostics.FormatError(ex), true);
+        }
         finally
         {
             _starting = _stopping = false;
@@ -209,18 +264,19 @@ public partial class MainWindow : Window
         await DisconnectAsync();
     }
 
-    private void OnBridgeStatus(string message) => Dispatcher.UIThread.Post(() =>
+    private void OnBridgeStatus(BridgeStatusEvent update) => Dispatcher.UIThread.Post(() =>
     {
-        if (_closing || _stopping) return;
+        if (_closing || _stopping || update.SessionId != _activeSessionId) return;
         if (!_engine.IsActive) _dialog?.Close();
-        ShowStatus(message);
+        ShowStatus(update.Message, error: update.Kind == BridgeStatusKind.Error);
         Refresh();
     });
 
     private void ShowStatus(string message, bool error = false)
     {
-        StatusText.Text = message;
-        ToolTip.SetTip(StatusText, message);
+        var text = string.IsNullOrWhiteSpace(message) ? (error ? "连接失败，请查看日志。" : "未连接") : message;
+        StatusText.Text = text;
+        ToolTip.SetTip(StatusText, text);
         StatusDot.Classes.Clear();
         if (error) StatusDot.Classes.Add("failed");
         else if (_engine.IsConnected) StatusDot.Classes.Add("connected");

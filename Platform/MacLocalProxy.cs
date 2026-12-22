@@ -2,8 +2,6 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace ProxyBridge;
 
@@ -104,55 +102,14 @@ internal static class MacLocalProxy
 
     internal static async Task<bool> VerifyAsync(IPEndPoint endpoint, CancellationToken cancellationToken = default)
     {
-        if (!IPAddress.IsLoopback(endpoint.Address) || endpoint.Port == 0) return false;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(2));
-        var token = timeout.Token;
         try
         {
-            using var target = new TcpListener(IPAddress.Loopback, 0);
-            target.Start(1);
-            using var proxy = new TcpClient(endpoint.AddressFamily);
-            await proxy.ConnectAsync(endpoint.Address, endpoint.Port, token).ConfigureAwait(false);
-            using var tunnel = proxy.GetStream();
-            var authority = target.LocalEndpoint.ToString();
-            var connect = Encoding.ASCII.GetBytes($"CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n");
-            await tunnel.WriteAsync(connect, token).ConfigureAwait(false);
-            if (!await AcceptedConnectAsync(tunnel, token).ConfigureAwait(false)) return false;
-
-            // Some proxies wait for the first payload before opening the target socket.
-            var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-            var challenge = Encoding.ASCII.GetBytes($"GET /{nonce} HTTP/1.1\r\nHost: {authority}\r\n\r\n");
-            await tunnel.WriteAsync(challenge, token).ConfigureAwait(false);
-            using var peer = await target.AcceptTcpClientAsync(token).ConfigureAwait(false);
-            using var direct = peer.GetStream();
-            var received = new byte[challenge.Length];
-            await direct.ReadExactlyAsync(received, token).ConfigureAwait(false);
-            if (!received.AsSpan().SequenceEqual(challenge)) return false;
-            var reply = RandomNumberGenerator.GetBytes(16);
-            await direct.WriteAsync(reply, token).ConfigureAwait(false);
-            var returned = new byte[reply.Length];
-            await tunnel.ReadExactlyAsync(returned, token).ConfigureAwait(false);
-            return returned.AsSpan().SequenceEqual(reply);
+            return await LocalProxyProbe.ProbeAsync(endpoint, cancellationToken).ConfigureAwait(false)
+                == LocalProxyProbeStatus.Verified;
         }
-        catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException) { return false; }
-    }
-
-    private static async Task<bool> AcceptedConnectAsync(NetworkStream stream, CancellationToken token)
-    {
-        var header = new byte[4096];
-        var size = 0;
-        while (size < header.Length)
+        catch (OperationCanceledException)
         {
-            var read = await stream.ReadAsync(header.AsMemory(size), token).ConfigureAwait(false);
-            if (read == 0) return false;
-            size += read;
-            if (header.AsSpan(0, size).IndexOf("\r\n\r\n"u8) < 0) continue;
-            var end = header.AsSpan(0, size).IndexOf("\r\n"u8);
-            var parts = Encoding.ASCII.GetString(header, 0, end).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            return parts.Length >= 2 && parts[0] is ("HTTP/1.0" or "HTTP/1.1") && parts[1].Length == 3 &&
-                   int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var code) && code is >= 200 and < 300;
+            return false;
         }
-        return false;
     }
 }

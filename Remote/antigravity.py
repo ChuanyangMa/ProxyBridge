@@ -29,10 +29,36 @@ class AntigravityServer:
     _csrf_token: str = field(repr=False)
 
 
+def _is_private_group(gid, uid):
+    try:
+        import grp
+        import pwd
+    except ImportError:
+        return False
+    try:
+        user = pwd.getpwuid(uid)
+        if gid != user.pw_gid:
+            return False
+        group = grp.getgrgid(gid)
+        if group.gr_name != user.pw_name or any(member != user.pw_name for member in group.gr_mem):
+            return False
+        return not any(entry.pw_uid != uid and entry.pw_gid == gid for entry in pwd.getpwall())
+    except KeyError:
+        return False
+
+
+def _writable_by_others(st):
+    if st.st_mode & 0o002:
+        return True
+    if st.st_mode & 0o020:
+        return not _is_private_group(st.st_gid, os.getuid())
+    return False
+
+
 def _trusted(path, directory=False):
     st = path.lstat()
     kind = stat.S_ISDIR if directory else stat.S_ISREG
-    if not kind(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022:
+    if not kind(st.st_mode) or st.st_uid != os.getuid() or _writable_by_others(st):
         raise AntigravityProbeError("ANTIGRAVITY_UNTRUSTED_PATH")
     return st
 

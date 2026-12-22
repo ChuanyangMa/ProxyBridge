@@ -65,3 +65,22 @@ class AntigravitySessionTests(unittest.TestCase):
         self.run_refresh(timeout=5)
         self.assertEqual(self.reports, ["SWITCHING"])
         self.lifecycle.restart.assert_called_once()
+
+    def test_unsupported_kernel_reported_explicitly(self):
+        self.lifecycle.restart.return_value = "UNSUPPORTED"
+        self.run_refresh()
+        self.assertEqual(self.reports, ["SWITCHING", "UNSUPPORTED"])
+
+    def test_antigravity_error_codes_filtered_by_allowlist(self):
+        class AntigravityProbeError(Exception):
+            pass
+
+        class RestartError(Exception):
+            pass
+
+        self.assertEqual(session._antigravity_error_status(AntigravityProbeError("ANTIGRAVITY_UNTRUSTED_PATH")),
+                         "ERROR:ANTIGRAVITY_UNTRUSTED_PATH")
+        self.assertEqual(session._antigravity_error_status(RestartError("ANTIGRAVITY_LOG_CHANGED")),
+                         "ERROR:ANTIGRAVITY_LOG_CHANGED")
+        self.assertEqual(session._antigravity_error_status(AntigravityProbeError("unsafe /home/user path")), "UNKNOWN")
+        self.assertEqual(session._antigravity_error_status(RuntimeError("ANTIGRAVITY_UNTRUSTED_PATH")), "UNKNOWN")

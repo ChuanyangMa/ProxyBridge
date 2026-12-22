@@ -19,6 +19,32 @@ class SetupError(Exception):
     pass
 
 
+def _is_private_group(gid, uid):
+    try:
+        import grp
+        import pwd
+    except ImportError:
+        return False
+    try:
+        user = pwd.getpwuid(uid)
+        if gid != user.pw_gid:
+            return False
+        group = grp.getgrgid(gid)
+        if group.gr_name != user.pw_name or any(member != user.pw_name for member in group.gr_mem):
+            return False
+        return not any(entry.pw_uid != uid and entry.pw_gid == gid for entry in pwd.getpwall())
+    except KeyError:
+        return False
+
+
+def _writable_by_others(info):
+    if info.st_mode & 0o002:
+        return True
+    if info.st_mode & 0o020:
+        return not _is_private_group(info.st_gid, os.getuid())
+    return False
+
+
 def listeners():
     for table in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
         if table.name == "tcp6" and not table.exists():
@@ -63,7 +89,7 @@ def safe_target(home, path, directory=False):
             info = parent.stat()
             required = stat.S_ISDIR if parent != target or directory else stat.S_ISREG
             if (not required(info.st_mode) or info.st_uid != os.getuid() or
-                    (not private_parent and info.st_mode & 0o022)):
+                    (not private_parent and _writable_by_others(info))):
                 raise SetupError("配置路径权限不安全，请检查文件的所有者和写权限")
             private_parent = private_parent or (stat.S_ISDIR(info.st_mode) and not info.st_mode & 0o011)
     return target
@@ -231,6 +257,14 @@ def load_component(name, source):
     return module
 
 
+def _antigravity_error_status(error):
+    name = type(error).__name__
+    code = str(error)
+    if name in ("AntigravityProbeError", "RestartError") and re.fullmatch(r"ANTIGRAVITY_[A-Z0-9_]{1,48}", code):
+        return "ERROR:" + code
+    return "UNKNOWN"
+
+
 def refresh_antigravity(home, url, live, stop, probe, lifecycle, common, report, timeout=600, interval=5):
     deadline = time.monotonic() + timeout
     switching = False
@@ -248,7 +282,7 @@ def refresh_antigravity(home, url, live, stop, probe, lifecycle, common, report,
                 switching = True
             result = lifecycle.restart(home, server, url, lambda: not stop.is_set() and live(), probe, common)
             if result != "CHANGED":
-                report(result if result in ("UPDATED", "CURRENT") else "UNKNOWN")
+                report(result if result in ("UPDATED", "CURRENT", "UNSUPPORTED") else "UNKNOWN")
                 return
         # Only retry when a concurrent operation owns the install lock or changed the service.
         remaining = deadline - time.monotonic()
@@ -277,9 +311,9 @@ def launch_refresh(home, source, ag_source, restart_source, check, stop, url, re
                 probe = load_component("antigravity", ag_source)
                 lifecycle = load_component("antigravity_restart", restart_source)
                 refresh_antigravity(home, url, check, stop, probe, lifecycle, common, report)
-            except Exception:
+            except Exception as error:
                 if not stop.is_set():
-                    report("UNKNOWN")
+                    report(_antigravity_error_status(error))
         threading.Thread(target=update_hub, name="proxybridge-antigravity").start()
     return common
 
@@ -289,7 +323,7 @@ def manage(port, username, password, marker, helper, refresh, ag_source, restart
         raise SetupError("服务器需要 Linux 和 Python 3.8 或更高版本")
     home = Path(os.environ["HOME"]).resolve(strict=True)
     info = home.stat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or _writable_by_others(info):
         raise SetupError("主目录需要由本人拥有且不对其他用户开放写权限")
     address, inode = listener(port)
     code = probe(port, username, password)

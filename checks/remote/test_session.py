@@ -193,6 +193,18 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(self.base.exists())
         self.assertEqual(self.rc.read_bytes(), ORIGINAL_RC)
 
+    def test_world_writable_home_refused_and_private_group_allowed(self):
+        self.home.chmod(0o777)
+        _, result = self.start("world")
+        self.assertIn(":ERROR:", result)
+        self.home.chmod(0o775)
+        sys.path.insert(0, str(REMOTE))
+        import session as session_mod
+        if session_mod._is_private_group(self.home.stat().st_gid, os.getuid()):
+            _, result = self.start("upg")
+            self.assertEqual(result, "upg:READY:200")
+        self.home.chmod(0o700)
+
     def test_interactive_restores_original_and_prompt(self):
         process, result = self.start()
         self.assertEqual(result, "one:READY:200")

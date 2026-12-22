@@ -1,12 +1,61 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Net;
 using Microsoft.Win32;
 
 namespace ProxyBridge;
 
+internal enum ProxyDetectionKind
+{
+    SystemProxy,
+    ManualVerified,
+    LocalProxyDetected,
+    ManualUnverified,
+    ManualInvalid,
+    NotFound
+}
+
+internal sealed record ProxyDetectionResult(
+    ProxyDetectionKind Kind,
+    string? Endpoint,
+    string Message,
+    bool IsError = false);
+
 internal static class SystemProxy
 {
     public static async Task<string?> DetectAsync()
+    {
+        var result = await DetectDetailedAsync().ConfigureAwait(false);
+        return result.Endpoint;
+    }
+
+    internal static async Task<ProxyDetectionResult> DetectDetailedAsync(
+        string? manualInput = null, CancellationToken cancellationToken = default)
+    {
+        var system = await ReadSystemProxyAsync().ConfigureAwait(false);
+        if (system is not null)
+            return new(ProxyDetectionKind.SystemProxy, system, $"已检测到系统代理（{system}）");
+
+        if (!string.IsNullOrWhiteSpace(manualInput))
+            return await VerifyManualInputAsync(manualInput, cancellationToken).ConfigureAwait(false);
+
+        if (OperatingSystem.IsMacOS())
+        {
+            var mac = await MacLocalProxy.DetectAsync().ConfigureAwait(false);
+            if (mac is not null)
+                return new(ProxyDetectionKind.LocalProxyDetected, mac, $"已检测到本机代理（{mac}）");
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            var win = await LocalProxyProbe.DetectWindowsAsync(cancellationToken).ConfigureAwait(false);
+            if (win is not null)
+                return new(ProxyDetectionKind.LocalProxyDetected, win, $"已检测到本机代理（{win}）");
+        }
+
+        return new(ProxyDetectionKind.NotFound, null, "未检测到系统代理或常见本地 HTTP 代理，请手动填写地址和端口。");
+    }
+
+    private static async Task<string?> ReadSystemProxyAsync()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -17,10 +66,50 @@ internal static class SystemProxy
         if (OperatingSystem.IsMacOS())
         {
             var result = await SshClient.QueryAsync("/usr/sbin/scutil", "--proxy").ConfigureAwait(false);
-            if (result.Code == 0 && ParseMac(result.Output) is string endpoint) return endpoint;
-            return await MacLocalProxy.DetectAsync().ConfigureAwait(false);
+            return result.Code == 0 ? ParseMac(result.Output) : null;
         }
         return null;
+    }
+
+    internal static async Task<ProxyDetectionResult> VerifyManualInputAsync(
+        string manualInput, CancellationToken cancellationToken = default)
+    {
+        if (!TryParse(manualInput, out var host, out var port))
+            return new(ProxyDetectionKind.ManualInvalid, null,
+                "未配置系统代理；当前填写的代理格式无效，例如 127.0.0.1:7890。", IsError: true);
+
+        var normalized = $"{Bracket(host)}:{port}";
+        IPEndPoint[]? endpoints = null;
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            endpoints = [new IPEndPoint(IPAddress.Loopback, port), new IPEndPoint(IPAddress.IPv6Loopback, port)];
+        else if (IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip))
+            endpoints = [new IPEndPoint(ip, port)];
+
+        if (endpoints is null)
+            return new(ProxyDetectionKind.ManualUnverified, null,
+                "未配置系统代理，连接时将直接使用当前填写的代理地址。");
+
+        var status = LocalProxyProbeStatus.Refused;
+        foreach (var endpoint in endpoints)
+        {
+            status = await LocalProxyProbe.ProbeAsync(endpoint, cancellationToken).ConfigureAwait(false);
+            if (status == LocalProxyProbeStatus.Verified)
+                return new(ProxyDetectionKind.ManualVerified, normalized, $"未配置系统代理，当前本机代理可用（{normalized}）");
+            if (status is LocalProxyProbeStatus.AuthRequired or LocalProxyProbeStatus.InvalidResponse)
+                break;
+        }
+
+        return status switch
+        {
+            LocalProxyProbeStatus.AuthRequired => new(ProxyDetectionKind.ManualUnverified, null,
+                $"未配置系统代理；{normalized} 需要身份验证，请选择免认证的 HTTP 代理端口。", IsError: true),
+            LocalProxyProbeStatus.InvalidResponse => new(ProxyDetectionKind.ManualUnverified, null,
+                $"未配置系统代理；{normalized} 不是可用的 HTTP 代理（可能是 SOCKS5 端口）。", IsError: true),
+            LocalProxyProbeStatus.Timeout => new(ProxyDetectionKind.ManualUnverified, null,
+                $"未配置系统代理；测试 {normalized} 超时，请检查代理软件状态。", IsError: true),
+            _ => new(ProxyDetectionKind.ManualUnverified, null,
+                $"未配置系统代理；无法连接到 {normalized}，请确认代理软件已启动。", IsError: true)
+        };
     }
 
     internal static string? ParseWindows(string? value)

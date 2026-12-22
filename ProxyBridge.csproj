@@ -8,7 +8,7 @@
     <AssemblyName>ProxyBridge</AssemblyName>
     <RootNamespace>ProxyBridge</RootNamespace>
     <Product>ProxyBridge</Product>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <ApplicationIcon>Assets/ProxyBridge.ico</ApplicationIcon>
     <Deterministic>true</Deterministic>
     <DefaultItemExcludes>$(DefaultItemExcludes);checks/**;packaging/**;dist/**</DefaultItemExcludes>

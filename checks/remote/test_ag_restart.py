@@ -2,6 +2,7 @@
 import contextlib
 from pathlib import Path
 import socket
+import stat
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -137,6 +138,19 @@ class RestartTests(unittest.TestCase):
             restart._keeper_spec(self.disc, self.server, self.common)
         host_note.assert_called_once()
         self.sig.assert_not_called()
+
+    def test_upg_private_group_write_check(self):
+        uid, gid = 1000, 1000
+        user = SimpleNamespace(pw_name="alice", pw_uid=uid, pw_gid=gid)
+        private_grp = SimpleNamespace(gr_name="alice", gr_gid=gid, gr_mem=[])
+        shared_grp = SimpleNamespace(gr_name="alice", gr_gid=gid, gr_mem=["bob"])
+        with mock.patch.object(restart.os, "getuid", create=True, return_value=uid):
+            fake_pwd = SimpleNamespace(getpwuid=lambda _: user, getpwall=lambda: [user])
+            with mock.patch.dict(sys.modules, {"pwd": fake_pwd, "grp": SimpleNamespace(getgrgid=lambda _: private_grp)}):
+                self.assertFalse(restart._writable_by_others(SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_gid=gid)))
+                self.assertTrue(restart._writable_by_others(SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_gid=gid)))
+            with mock.patch.dict(sys.modules, {"pwd": fake_pwd, "grp": SimpleNamespace(getgrgid=lambda _: shared_grp)}):
+                self.assertTrue(restart._writable_by_others(SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_gid=gid)))
 
 
 if __name__ == "__main__":
