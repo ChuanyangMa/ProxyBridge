@@ -46,6 +46,26 @@ await MacLocalProxyChecks.RunAsync(Check);
 if (GatewayTests.RunAll() != 0) return 1;
 
 var options = new BridgeOptions("group", "127.0.0.1", "probe", 22, Guid.NewGuid() + "中文!", "127.0.0.1", 7890);
+await SshCompatibilityChecks.RunAsync(Check, args.ElementAtOrDefault(1));
+var delays = new List<int>();
+for (int delay = 0; delays.Count < 9;) delays.Add(delay = BridgeEngine.NextRetryDelay(delay));
+Check(delays.SequenceEqual([1, 2, 4, 8, 16, 30, 30, 30, 30]), "retry backoff remains capped beyond five failures");
+using (var pipe = new MemoryStream())
+{
+    var heartbeat = new SessionHeartbeat();
+    using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var monitor = heartbeat.RunAsync(pipe, guard.Token, intervalMs: 20, timeoutMs: 400);
+    for (int i = 0; i < 6; i++)
+    {
+        await Task.Delay(100);
+        heartbeat.Acknowledge();
+    }
+    Check(!monitor.IsCompleted, "healthy idle tunnel keeps its lease");
+    bool retryable = false;
+    try { await monitor; }
+    catch (ConnectionFailure e) { retryable = e.Retryable; }
+    Check(retryable && pipe.Length > 0 && pipe.ToArray().All(b => b == '.'), "missing heartbeat replies trigger reconnect");
+}
 Check(!options.ToString().Contains(options.Password), "credential redaction");
 Check(SshSession.AllocatedPort("Allocated port 33669 for remote forward to 127.0.0.1:8080", 8080) == 33669, "remote allocation");
 Check(SshSession.AllocatedPort("Allocated port 33669 for remote forward to 127.0.0.1:8081", 8080) == 0, "target matching");
@@ -56,7 +76,7 @@ Check(await SshSession.RespondAsync("Are you sure you want to continue connectin
 await using (var broker = new PromptBroker(text => SshSession.RespondAsync(text, options, null, null)))
 {
     broker.Bind(Environment.ProcessId);
-    var info = SshSession.CreateStartInfo(options, 34567, broker);
+    var info = await SshSession.CreateStartInfoAsync(options, 34567, broker);
     Check(!info.ArgumentList.Any(x => x.Contains(options.Password)) && !info.Environment.Values.Contains(options.Password), "child environment");
     info.FileName = SshSession.HelperExecutable;
     info.ArgumentList.Clear();
@@ -101,6 +121,14 @@ var known = Path.Combine(Path.GetTempPath(), "pb-known-" + Guid.NewGuid().ToStri
 try
 {
     options = options with { Port = int.Parse((await fixture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15)))!) };
+    async Task<ProcessStartInfo> LoopbackSsh(BridgeOptions target, int port, PromptBroker broker)
+    {
+        var native = await SshSession.CreateStartInfoAsync(target, port, broker, args.ElementAtOrDefault(1));
+        var nullFile = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
+        var extra = new[] { "-F", nullFile, "-o", "GlobalKnownHostsFile=" + nullFile, "-o", "UserKnownHostsFile=\"" + known + "\"" };
+        for (int i = 0; i < extra.Length; i++) native.ArgumentList.Insert(i, extra[i]);
+        return native;
+    }
     foreach (bool allow in new[] { false, true })
     {
         int confirmations = 0;
@@ -110,16 +138,26 @@ try
             confirmations++;
             return Task.FromResult(allow);
         }, null));
-        var native = SshSession.CreateStartInfo(options, 34567, prompt);
-        var nullFile = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
-        var extra = new[] { "-F", nullFile, "-o", "GlobalKnownHostsFile=" + nullFile, "-o", "UserKnownHostsFile=\"" + known + "\"" };
-        for (int i = 0; i < extra.Length; i++) native.ArgumentList.Insert(i, extra[i]);
+        var native = await LoopbackSsh(options, 34567, prompt);
         var (code, output, error) = await Run(native, prompt.Bind);
         if (confirmations != 1 || (allow && code != 0)) Console.Error.WriteLine(error);
         Check(confirmations == 1, "one decision");
         Check(allow ? code == 0 && output.Trim() == "authenticated" : code != 0 && !File.Exists(known), "native ssh trust and password");
         if (allow) Check(error.Split('\n').Any(line => SshSession.AllocatedPort(line.TrimEnd('\r'), 34567) == 40000), "native loopback port allocation");
     }
+    using var engine = new BridgeEngine(LoopbackSsh);
+    var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    int connections = 0;
+    engine.StatusChanged += update =>
+    {
+        if (update.Kind == BridgeStatusKind.Connected && ++connections == 2) reconnected.TrySetResult();
+        if (update.Kind == BridgeStatusKind.Error) reconnected.TrySetException(new IOException(update.Message));
+    };
+    await engine.StartAsync(options).WaitAsync(TimeSpan.FromSeconds(20));
+    await reconnected.Task.WaitAsync(TimeSpan.FromSeconds(35));
+    Check(engine.IsConnected && engine.RemotePort == 40001, "reconnected on a fresh port after lost SSH transport");
+    await engine.StopAsync().WaitAsync(TimeSpan.FromSeconds(8));
+    Check(!engine.IsActive && !engine.IsConnected && engine.RemotePort == 0, "manual disconnect stops recovery");
 }
 finally
 {

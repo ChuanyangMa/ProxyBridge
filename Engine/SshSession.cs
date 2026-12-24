@@ -90,10 +90,13 @@ internal static class SshSession
         return null;
     }
 
-    internal static ProcessStartInfo CreateStartInfo(BridgeOptions options, int gatewayPort, PromptBroker broker)
+    internal static async Task<ProcessStartInfo> CreateStartInfoAsync(BridgeOptions options, int gatewayPort,
+        PromptBroker broker, string? sshExecutable = null)
     {
+        sshExecutable ??= SshClient.Executable;
+        var sessionOptions = await SshClient.SessionOptionsAsync(sshExecutable).ConfigureAwait(false);
         var executable = HelperExecutable;
-        var info = new ProcessStartInfo(SshClient.Executable)
+        var info = new ProcessStartInfo(sshExecutable)
         {
             WorkingDirectory = Path.GetDirectoryName(executable)!,
             UseShellExecute = false, CreateNoWindow = true,
@@ -112,13 +115,13 @@ internal static class SshSession
         foreach (var option in new[] {
             "BatchMode=no", "StrictHostKeyChecking=ask", "FingerprintHash=sha256", "UpdateHostKeys=no",
             "ExitOnForwardFailure=yes", "ConnectTimeout=12", "ServerAliveInterval=15", "ServerAliveCountMax=3",
-            "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "SessionType=default",
+            "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no",
             "RemoteCommand=none", "ControlMaster=no", "ControlPath=none", "LogLevel=INFO",
-            "StdinNull=no", "ClearAllForwardings=no", "ForkAfterAuthentication=no",
+            "ClearAllForwardings=no",
             "NumberOfPasswordPrompts=1", "KbdInteractiveAuthentication=no", $"HostName={options.Address}",
             options.Password.Length == 0 ? "PubkeyAuthentication=yes" : "PasswordAuthentication=yes",
             options.Password.Length == 0 ? "PreferredAuthentications=publickey" : "PreferredAuthentications=password"
-        })
+        }.Concat(sessionOptions))
         {
             args.Add("-o");
             args.Add(option);
@@ -143,6 +146,8 @@ internal static class SshSession
     {
         bool Has(string text) => line.Contains(text, StringComparison.OrdinalIgnoreCase);
         if (Has("REMOTE HOST IDENTIFICATION HAS CHANGED")) return new("服务器主机密钥已变更，请向管理员核对指纹。");
+        if (Has("ssh_askpass: posix_spawn") || Has("ssh_askpass: exec("))
+            return new("OpenSSH 无法启动认证程序，请更新本机 OpenSSH，或对已信任的主机使用免交互密钥。");
         if (Has("Host key verification failed")) return new("主机密钥验证失败，请核对服务器指纹。");
         if (Has("Permission denied (") || Has("authentication failed") || Has("too many authentication failures"))
             return new("SSH 认证失败，请检查用户名、密钥或密码。");

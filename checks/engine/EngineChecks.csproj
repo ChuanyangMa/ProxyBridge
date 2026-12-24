@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Engine/*.cs;../../Platform/*.cs;../../Remote/RemoteSetup.cs" />
+    <EmbeddedResource Include="../../Remote/*.py;../../Remote/*.sh" LogicalName="ProxyBridge.Remote.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

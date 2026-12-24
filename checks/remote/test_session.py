@@ -47,18 +47,33 @@ class SessionTests(unittest.TestCase):
         sock.listen(1)
         return sock
 
-    def start(self, name="one", port=None, environment=None):
+    def launch(self, name="one", port=None, environment=None, heartbeat_timeout=None):
         # The fixture cannot inspect or refresh a real Codex process, even on test failure.
         unused = "raise AssertionError('unexpected daemon')"
         args = [port or self.port, "tester", "secret", name, HELPER, unused, unused, unused]
-        script = "exec 3<&0\nexec python3 -I - <<'PB_TEST'\n" + SOURCE + "\nrun(" + ", ".join(map(json.dumps, args)) + ")\nPB_TEST\n"
+        script = "exec 3<&0\nexec python3 -I - <<'PB_TEST'\n" + SOURCE
+        if heartbeat_timeout is not None:
+            script += "\nHEARTBEAT_TIMEOUT = %d" % heartbeat_timeout
+        script += "\nrun(" + ", ".join(map(json.dumps, args)) + ")\nPB_TEST\n"
         process = subprocess.Popen(["sh", "-s"], env=environment or self.env, stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(self.stop, process)
         process.stdin.write(script.encode())
         process.stdin.flush()
-        self.assertTrue(select.select([process.stdout], [], [], 8)[0], "handshake timed out")
-        return process, process.stdout.readline().decode().strip()
+        return process
+
+    def read_status(self, process):
+        self.assertTrue(select.select([process.stdout], [], [], 8)[0], "session response timed out")
+        return process.stdout.readline().decode().strip()
+
+    def start(self, *args, **kwargs):
+        process = self.launch(*args, **kwargs)
+        return process, self.read_status(process)
+
+    def heartbeat(self, process, name="one"):
+        process.stdin.write(b".")
+        process.stdin.flush()
+        self.assertEqual(self.read_status(process), name + ":PONG")
 
     def stop(self, process):
         if not process.stdin.closed:
@@ -94,12 +109,60 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.rc.stat().st_mtime_ns, before)
         self.assertEqual((self.base / "backups/bashrc").stat().st_mtime_ns, backup)
 
+    def test_heartbeat_extends_session_then_silent_tunnel_releases_lock(self):
+        owner, result = self.start(heartbeat_timeout=2)
+        self.assertEqual(result, "one:READY:200")
+        active = self.base / "active"
+        state = active.read_bytes()
+        for _ in range(3):
+            self.assertFalse(select.select([owner.stdout], [], [], 0.8)[0])
+            self.heartbeat(owner)
+        self.assertEqual(active.read_bytes(), state)
+
+        # A lost SSH client may leave both the input pipe and forwarded socket open.
+        self.assertEqual(owner.wait(timeout=5), 0)
+        self.assertFalse(active.exists())
+        _, result = self.start("two", self.listen().getsockname()[1])
+        self.assertEqual(result, "two:READY:200")
+
+    def test_same_marker_waits_for_silent_owner_before_reconnecting(self):
+        owner, result = self.start(heartbeat_timeout=2)
+        self.assertEqual(result, "one:READY:200")
+        new_port = self.listen().getsockname()[1]
+        pending = self.launch("one", new_port)
+        self.assertFalse(select.select([pending.stdout], [], [], 0.4)[0])
+        self.heartbeat(owner)
+        self.assertFalse(select.select([pending.stdout], [], [], 1)[0])
+        self.assertEqual(self.read_status(pending), "one:READY:200")
+        self.assertEqual(owner.wait(timeout=3), 0)
+        self.heartbeat(pending)
+        self.assertEqual(self.bash('. ~/.bashrc; echo "$http_proxy"', SSH_CONNECTION="test"),
+                         "http://tester:secret@127.0.0.1:%s" % new_port)
+
+    def test_cancelled_retry_does_not_take_over_after_owner_exits(self):
+        owner, result = self.start()
+        self.assertEqual(result, "one:READY:200")
+        pending = self.launch("one", self.listen().getsockname()[1])
+        self.assertFalse(select.select([pending.stdout], [], [], 0.4)[0])
+        self.stop(pending)
+        self.assertEqual(pending.returncode, 0)
+        self.heartbeat(owner)
+        self.stop(owner)
+        self.assertFalse((self.base / "active").exists())
+
+    def test_disappearing_port_is_retryable_but_exposed_listener_is_not(self):
+        self.listener.close()
+        self.assertEqual(self.start()[1], "one:ERROR:转发连接已结束")
+        port = self.listen("0.0.0.0").getsockname()[1]
+        self.assertIn("GatewayPorts", self.start(port=port)[1])
+
     def test_existing_session_recovers_after_disconnect_and_crash(self):
         old, result = self.start()
         self.assertEqual(result, "one:READY:200")
-        other, result = self.start("two")
-        self.assertIn(":ERROR:", result)
+        other, result = self.start("two", self.listen().getsockname()[1])
+        self.assertEqual(result, "two:ERROR:此服务器账号已有活动连接，请先断开原连接")
         self.stop(other)
+        self.heartbeat(old)
         self.assertTrue((self.base / "active").read_text().startswith("one "))
         old.kill()
         self.stop(old)

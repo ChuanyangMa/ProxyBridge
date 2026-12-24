@@ -17,6 +17,7 @@ public readonly record struct BridgeStatusEvent(int SessionId, string Message, B
 
 public sealed class BridgeEngine : IDisposable
 {
+    private readonly Func<BridgeOptions, int, PromptBroker, Task<ProcessStartInfo>> createSsh;
     private readonly object gate = new();
     private CancellationTokenSource? lifetime;
     private Task worker = Task.CompletedTask;
@@ -24,6 +25,11 @@ public sealed class BridgeEngine : IDisposable
     private int remotePort, sessionId;
     private bool connected, disposed;
     private long uploaded, downloaded;
+
+    public BridgeEngine() : this((options, port, broker) => SshSession.CreateStartInfoAsync(options, port, broker)) { }
+
+    internal BridgeEngine(Func<BridgeOptions, int, PromptBroker, Task<ProcessStartInfo>> createSsh) =>
+        this.createSsh = createSsh;
 
     public event Action<string>? Status;
     public event Action<BridgeStatusEvent>? StatusChanged;
@@ -73,32 +79,35 @@ public sealed class BridgeEngine : IDisposable
     private async Task SuperviseAsync(int currentSessionId, BridgeOptions options, TaskCompletionSource first, CancellationTokenSource source)
     {
         var token = source.Token;
-        var attempts = 0;
+        // Stable only across automatic retries. Credentials and ports are
+        // still regenerated on every new SSH transport.
+        var marker = "PB_" + SshSession.RandomToken(16);
+        int retryDelay = 0;
         string? error = null;
         try
         {
             while (true)
             {
                 token.ThrowIfCancellationRequested();
-                if (attempts > 0)
+                if (retryDelay > 0)
                 {
-                    EmitStatus(currentSessionId, $"连接中断，正在重连（{attempts}/5）…", BridgeStatusKind.Pending);
-                    await Task.Delay(TimeSpan.FromSeconds(1 << (attempts - 1)), token).ConfigureAwait(false);
+                    EmitStatus(currentSessionId, $"连接中断，{retryDelay} 秒后自动重连…", BridgeStatusKind.Pending);
+                    await Task.Delay(TimeSpan.FromSeconds(retryDelay), token).ConfigureAwait(false);
                 }
-                else EmitStatus(currentSessionId, "正在连接 SSH…", BridgeStatusKind.Pending);
+                EmitStatus(currentSessionId, retryDelay == 0 ? "正在连接 SSH…" : "正在重新连接 SSH…", BridgeStatusKind.Pending);
                 try
                 {
-                    await RunSessionAsync(currentSessionId, options, () =>
+                    await RunSessionAsync(currentSessionId, options, marker, () =>
                     {
-                        attempts = 0;
+                        retryDelay = 0;
                         EmitStatus(currentSessionId, "已连接", BridgeStatusKind.Connected);
                         first.TrySetResult();
                     }, token).ConfigureAwait(false);
                 }
-                catch (ConnectionFailure e) when (e.Retryable && first.Task.IsCompletedSuccessfully && attempts < 5)
+                catch (ConnectionFailure e) when (e.Retryable && first.Task.IsCompletedSuccessfully)
                 {
                     Diagnostics.Write("engine", $"session={currentSessionId} retryable_failure={e.Message}");
-                    attempts++;
+                    retryDelay = NextRetryDelay(retryDelay);
                 }
             }
         }
@@ -139,11 +148,12 @@ public sealed class BridgeEngine : IDisposable
         }
     }
 
-    private async Task RunSessionAsync(int currentSessionId, BridgeOptions options, Action ready, CancellationToken cancellation)
+    internal static int NextRetryDelay(int previous) => previous == 0 ? 1 : Math.Min(30, previous * 2);
+
+    private async Task RunSessionAsync(int currentSessionId, BridgeOptions options, string marker, Action ready, CancellationToken cancellation)
     {
         var username = "pb" + SshSession.RandomToken(12);
         var password = SshSession.RandomToken(32);
-        var marker = "PB_" + SshSession.RandomToken(16);
         using var proxy = new ProxyGateway();
         proxy.Start(options.ProxyHost, options.ProxyPort, username, password);
         Diagnostics.Write("engine", $"session={currentSessionId} gateway_started local_port={proxy.LocalPort}");
@@ -151,7 +161,8 @@ public sealed class BridgeEngine : IDisposable
         try
         {
             await using var prompts = new PromptBroker(text => SshSession.RespondAsync(text, options, ConfirmHost, PromptSecret));
-            using var process = new Process { StartInfo = SshSession.CreateStartInfo(options, proxy.LocalPort, prompts) };
+            var startInfo = await createSsh(options, proxy.LocalPort, prompts).ConfigureAwait(false);
+            using var process = new Process { StartInfo = startInfo };
             cancellation.ThrowIfCancellationRequested();
             if (!process.Start()) throw new ConnectionFailure("无法启动 SSH。");
             Diagnostics.Write("engine", $"session={currentSessionId} ssh_started pid={process.Id}");
@@ -159,11 +170,13 @@ public sealed class BridgeEngine : IDisposable
             using var readers = new CancellationTokenSource();
             var allocation = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             var setup = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var heartbeat = new SessionHeartbeat();
             ConnectionFailure? diagnostic = null;
             int localPort = proxy.LocalPort;
             var output = ReadLinesAsync(process.StandardOutput, line =>
             {
                 if (line.StartsWith(marker + ":READY:", StringComparison.Ordinal)) setup.TrySetResult(null);
+                else if (line == marker + ":PONG") heartbeat.Acknowledge();
                 else if (line.StartsWith(marker + ":ERROR:", StringComparison.Ordinal))
                     setup.TrySetResult(line[(marker.Length + 7)..]);
                 else if (line.StartsWith(marker + ":ANTIGRAVITY:", StringComparison.Ordinal))
@@ -184,6 +197,7 @@ public sealed class BridgeEngine : IDisposable
             var exit = process.WaitForExitAsync();
             var ended = ReadExitAsync(currentSessionId, process, exit, output, errors, () => diagnostic);
             Task? writing = null;
+            Task? monitoring = null;
             try
             {
                 var port = await DuringConnection(allocation.Task, ended, cancellation).ConfigureAwait(false);
@@ -210,18 +224,22 @@ public sealed class BridgeEngine : IDisposable
                 if (exit.IsCompleted) throw await ended.ConfigureAwait(false);
                 lock (gate) connected = true;
                 ready();
-                throw await ended.WaitAsync(cancellation).ConfigureAwait(false);
+                monitoring = heartbeat.RunAsync(process.StandardInput.BaseStream, readers.Token);
+                var completed = await Task.WhenAny(ended, monitoring).WaitAsync(cancellation).ConfigureAwait(false);
+                if (completed == monitoring) await monitoring.ConfigureAwait(false);
+                throw await ended.ConfigureAwait(false);
             }
             finally
             {
                 lock (gate) { connected = false; remotePort = 0; }
+                await readers.CancelAsync().ConfigureAwait(false);
                 if (writing is { IsCompleted: false }) Terminate(process);
                 try { process.StandardInput.BaseStream.Close(); } catch (IOException) { }
                 try { await exit.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); }
                 catch (TimeoutException) { Terminate(process); }
-                await readers.CancelAsync().ConfigureAwait(false);
-                try { await Task.WhenAll(output, errors, writing ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
-                catch (Exception e) when (e is IOException or TimeoutException or OperationCanceledException or ObjectDisposedException) { }
+                try { await Task.WhenAll(output, errors, writing ?? Task.CompletedTask, monitoring ?? Task.CompletedTask)
+                        .WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
+                catch (Exception e) when (e is IOException or TimeoutException or OperationCanceledException or ObjectDisposedException or ConnectionFailure) { }
             }
         }
         finally
@@ -316,7 +334,8 @@ public sealed class BridgeEngine : IDisposable
             "ProxyBridge 用户配置目录需要由本人拥有且权限为 700" or "ProxyBridge 配置文件的符号链接无效" or
             "ProxyBridge 用户文件需要由本人拥有且权限为 600" or "主目录需要由本人拥有且不对其他用户开放写权限" or
             "此服务器账号已有活动连接，请先断开原连接" or "此账号仍有旧代理会话，请先断开原连接" => new(reason),
-            "代理连通性验证失败，请检查本机代理能否访问 https://example.com" or "转发连接已结束" => new(reason, true),
+            "代理连通性验证失败，请检查本机代理能否访问 https://example.com" or "转发连接已结束" or
+            "等待旧连接释放超时" or "代理连通性验证超时" => new(reason, true),
             _ => new("远端会话初始化失败，请检查主目录权限和网络。")
         };
     }

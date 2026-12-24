@@ -58,6 +58,8 @@ def listeners():
 def listener(port):
     address = "0100007F:%04X" % port
     matches = [(addr, inode) for addr, inode in listeners() if addr.endswith(address[8:])]
+    if not matches:
+        raise SetupError("转发连接已结束")
     if len(matches) != 1 or matches[0][0] != address or not matches[0][1].isdigit() or matches[0][1] == "0":
         raise SetupError("转发端口未独占绑定到 127.0.0.1，请检查 sshd 的 GatewayPorts")
     return matches[0]
@@ -68,9 +70,12 @@ def probe(port, username, password):
     if not binary:
         raise SetupError("服务器需要安装 curl")
     config = ('proxy = "http://127.0.0.1:%d"\nproxy-user = "%s:%s"\n' % (port, username, password))
-    result = subprocess.run([binary, "-q", "--config", "-", "--noproxy", "", "--connect-timeout", "8",
-                             "--max-time", "20", "-s", "-o", "/dev/null", "-w", "%{http_code}", "https://example.com/"],
-                            input=config.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=22)
+    try:
+        result = subprocess.run([binary, "-q", "--config", "-", "--noproxy", "", "--connect-timeout", "8",
+                                 "--max-time", "20", "-s", "-o", "/dev/null", "-w", "%{http_code}", "https://example.com/"],
+                                input=config.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=22)
+    except subprocess.TimeoutExpired:
+        raise SetupError("代理连通性验证超时") from None
     code = result.stdout.decode("ascii", errors="replace")
     if result.returncode or not re.fullmatch(r"[23][0-9]{2}", code):
         raise SetupError("代理连通性验证失败，请检查本机代理能否访问 https://example.com")
@@ -318,6 +323,51 @@ def launch_refresh(home, source, ag_source, restart_source, check, stop, url, re
     return common
 
 
+# OpenSSH may keep the server-side stdin and reverse listener open for many
+# minutes after a network partition. Each helper expires only its own lease.
+HEARTBEAT_TIMEOUT = 60
+
+
+def monitor_client(marker):
+    deadline = time.monotonic() + HEARTBEAT_TIMEOUT
+    while not STOP.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        if select.select([3], [], [], min(remaining, 1))[0]:
+            data = os.read(3, 4096)
+            if not data or data.strip(b"."):
+                return
+            deadline = time.monotonic() + HEARTBEAT_TIMEOUT
+            print(marker + ":PONG", flush=True)
+
+
+def acquire_session(lock, active, marker):
+    # Only retries of the same desktop session share a marker. Always take
+    # the kernel lock, even when the old connection looks dead.
+    deadline = time.monotonic() + HEARTBEAT_TIMEOUT + 5
+    waited = False
+    while not STOP.is_set():
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return waited
+        except BlockingIOError:
+            try:
+                state = owned_file(active)
+            except FileNotFoundError:  # owner unlinked active during shutdown
+                state = None
+            if state and not state.startswith((marker + " ").encode()):
+                raise SetupError("此服务器账号已有活动连接，请先断开原连接")
+            if time.monotonic() >= deadline:
+                raise SetupError("等待旧连接释放超时")
+            waited = True
+            # The desktop sends no heartbeat before READY. Readability here
+            # means the pending connection was cancelled or interrupted.
+            if select.select([3], [], [], 0.25)[0]:
+                return None
+    return None
+
+
 def manage(port, username, password, marker, helper, refresh, ag_source, restart_source):
     if sys.platform != "linux" or sys.version_info < (3, 8):
         raise SetupError("服务器需要 Linux 和 Python 3.8 或更高版本")
@@ -333,11 +383,16 @@ def manage(port, username, password, marker, helper, refresh, ag_source, restart
     private_dir(base)
     lock = os.open(str(base), os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
     try:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise SetupError("此服务器账号已有活动连接，请先断开原连接")
         active = base / "active"
+        waited = acquire_session(lock, active, marker)
+        if waited is None:
+            return
+        if waited:
+            if listener(port) != (address, inode):
+                raise SetupError("转发连接已结束")
+            code = probe(port, username, password)
+        if STOP.is_set() or select.select([3], [], [], 0)[0]:
+            return
         owned_file(active)
         obsolete = retired_files(base)
         install_shell(home, base, helper.encode())
@@ -366,10 +421,7 @@ def manage(port, username, password, marker, helper, refresh, ag_source, restart
             except Exception:
                 if (home / ".gemini/antigravity/daemon").is_dir():
                     report("UNKNOWN")
-            while not STOP.is_set():
-                readable, _, _ = select.select([3], [], [], 1)
-                if readable and not os.read(3, 4096):
-                    break
+            monitor_client(marker)
         finally:
             stop_refresh.set()
             if module:
